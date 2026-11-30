@@ -299,12 +299,19 @@ worker (GTask *task, gpointer source, gpointer task_data, GCancellable *cancel)
         fte3600_linux_runtime_wait_release (self->runtime, cancel, RELEASE_PROMPT_MS, &diag);
       if (release == FTE3600_RUNTIME_TIMEOUT)
         {
-          /* Polling release may time out during maintenance or a raw scan.
-           * Those runtimes require a fresh owner before another operation;
-           * FT9368's contact-only timeout can keep waiting on this owner.
-           * Retire FT9365's owner too, but preserve enrollment progress and
-           * ask for finger removal before opening the replacement. */
-          hardware_failed = self->identity.backend_model == 0x9365 ||
+          if (work->action == FPI_DEVICE_ACTION_ENROLL &&
+              self->identity.backend_model == 0x9365 &&
+              diag.device_error != FTE3600_DEVICE_OK)
+            {
+              error = runtime_error (&diag);
+              hardware_failed = TRUE;
+              goto out;
+            }
+          /* FT9365 enrollment keeps its armed Up detector across a healthy
+           * polling deadline; other polling owners require cold recovery. */
+          hardware_failed = (self->identity.backend_model == 0x9365 &&
+                             (work->action != FPI_DEVICE_ACTION_ENROLL ||
+                              diag.device_error != FTE3600_DEVICE_OK)) ||
                             self->identity.backend_model == 0x9369 ||
                             self->identity.backend_model == 0x9769;
           error = fpi_device_retry_new_msg (FP_DEVICE_RETRY_REMOVE_FINGER,
@@ -422,23 +429,6 @@ out:
   error = auth_error (g_steal_pointer (&error));
   if (!error)
     g_cancellable_set_error_if_cancelled (cancel, &error);
-  if (error && error->domain == FP_DEVICE_RETRY && work->action == FPI_DEVICE_ACTION_ENROLL &&
-      work->frame.status.model == FTE3600_MODEL_FT9365 && work->frame.status.chip_id == 0x9365 &&
-      self->needs_release)
-    {
-      enum fte3600_linux_runtime_error discard =
-        fte3600_linux_runtime_discard_enroll_retry (self->runtime, cancel, 8000, &diag);
-      if (discard)
-        {
-          g_clear_error (&error);
-          error = runtime_error (&diag);
-          hardware_failed = TRUE;
-        }
-      else
-        {
-          self->needs_release = FALSE;
-        }
-    }
   if (error && work->action == FPI_DEVICE_ACTION_OPEN && self->runtime)
     {
       fte3600_linux_runtime_close (self->runtime, &diag);

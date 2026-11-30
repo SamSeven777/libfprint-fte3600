@@ -32,7 +32,7 @@ struct fte3600_linux_runtime
   gchar                       *control;
   gchar                       *last_mode;
   guint                        sequence, sample;
-  gboolean                     failed;
+  gboolean                     failed, pending_up;
   struct fte3600_device_status status;
 };
 
@@ -137,6 +137,8 @@ fte3600_linux_runtime_capture (struct fte3600_linux_runtime *runtime,
 
   (void) timeout;
   trace (runtime->control, "capture-begin");
+  if (runtime->pending_up)
+    return failure (diag, FTE3600_RUNTIME_NOT_READY);
   if (g_str_equal (mode, "block"))
     while (!g_cancellable_is_cancelled (cancel))
       g_usleep (1000);
@@ -178,10 +180,10 @@ fte3600_linux_runtime_capture (struct fte3600_linux_runtime *runtime,
   trace (runtime->control, "capture-ok");
   return failure (diag, FTE3600_RUNTIME_OK);
 }
-enum fte3600_linux_runtime_error
-fte3600_linux_runtime_wait_release (struct fte3600_linux_runtime *runtime,
+static enum fte3600_linux_runtime_error
+fake_wait_release (struct fte3600_linux_runtime *runtime,
                                     GCancellable *cancel, uint32_t timeout,
-                                    struct fte3600_linux_runtime_diagnostic *diag)
+                                    struct fte3600_linux_runtime_diagnostic *diag, gboolean enrollment)
 {
   g_autofree gchar *mode = read_mode (runtime->control);
 
@@ -198,11 +200,19 @@ fte3600_linux_runtime_wait_release (struct fte3600_linux_runtime *runtime,
   if (g_str_equal (mode, "release-block"))
     while (!g_cancellable_is_cancelled (cancel))
       g_usleep (1000);
+  if (g_str_equal (mode, "release-step-timeout"))
+    {
+      runtime->failed = TRUE;
+      failure (diag, FTE3600_RUNTIME_TIMEOUT);
+      diag->device_error = FTE3600_DEVICE_ACQUISITION_ERROR;
+      trace (runtime->control, "release-step-timeout");
+      return FTE3600_RUNTIME_TIMEOUT;
+    }
   if (g_str_equal (mode, "release-timeout"))
     {
       trace (runtime->control, "release-timeout");
       /* The production polling runtime requires cold recovery after timeout. */
-      if (runtime->status.model == FTE3600_MODEL_FT9365 ||
+      if ((runtime->status.model == FTE3600_MODEL_FT9365 && !enrollment) ||
           runtime->status.model == FTE3600_MODEL_FW9369 ||
           runtime->status.model == FTE3600_MODEL_FT9769)
         runtime->failed = TRUE;
@@ -217,8 +227,15 @@ fte3600_linux_runtime_wait_release (struct fte3600_linux_runtime *runtime,
     runtime->failed = TRUE;
   if (runtime->failed)
     return failure (diag, FTE3600_RUNTIME_IO);
+  runtime->pending_up = FALSE;
   trace (runtime->control, "release-ok");
   return failure (diag, FTE3600_RUNTIME_OK);
+}
+enum fte3600_linux_runtime_error
+fte3600_linux_runtime_wait_release (struct fte3600_linux_runtime *runtime, GCancellable *cancel,
+                                    uint32_t timeout, struct fte3600_linux_runtime_diagnostic *diag)
+{
+  return fake_wait_release (runtime, cancel, timeout, diag, FALSE);
 }
 void
 fte3600_linux_runtime_frame_clear (struct fte3600_linux_runtime_frame *frame)
@@ -256,25 +273,23 @@ fte3600_linux_runtime_capture_enroll (struct fte3600_linux_runtime *runtime, GCa
                                       uint32_t timeout, struct fte3600_linux_runtime_frame *frame,
                                       struct fte3600_linux_runtime_diagnostic *diag)
 {
-  return fte3600_linux_runtime_capture (runtime, cancel, timeout, frame, diag);
+  enum fte3600_linux_runtime_error rc = fte3600_linux_runtime_capture (runtime, cancel, timeout, frame, diag);
+  if (!rc && runtime->status.model == FTE3600_MODEL_FT9365)
+    runtime->pending_up = TRUE;
+  return rc;
 }
 enum fte3600_linux_runtime_error
 fte3600_linux_runtime_wait_enroll_release (struct fte3600_linux_runtime *runtime, GCancellable *cancel,
                                             uint32_t timeout, struct fte3600_linux_runtime_diagnostic *diag)
 {
-  return fte3600_linux_runtime_wait_release (runtime, cancel, timeout, diag);
+  return fake_wait_release (runtime, cancel, timeout, diag, TRUE);
 }
 
 enum fte3600_linux_runtime_error
 fte3600_linux_runtime_discard_enroll_retry (struct fte3600_linux_runtime *runtime, GCancellable *cancel,
                                             uint32_t timeout, struct fte3600_linux_runtime_diagnostic *diag)
 {
-  (void) timeout;
-  if (g_cancellable_is_cancelled (cancel))
-    {
-      runtime->failed = TRUE;
-      return failure (diag, FTE3600_RUNTIME_CANCELLED);
-    }
-  trace (runtime->control, "release-retry-discarded");
-  return failure (diag, FTE3600_RUNTIME_OK);
+  if (!runtime->pending_up || runtime->failed)
+    return failure (diag, FTE3600_RUNTIME_NOT_READY);
+  return fake_wait_release (runtime, cancel, timeout, diag, TRUE);
 }

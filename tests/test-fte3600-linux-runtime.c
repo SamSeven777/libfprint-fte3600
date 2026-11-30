@@ -16,14 +16,20 @@
 #define main session_suite_main
 #include "test-fte3600-device-session.c"
 #undef main
+static int use_test_clock;
+static gint64 test_clock;
+static gint64 runtime_test_clock(void)
+{ return use_test_clock ? test_clock : g_get_monotonic_time(); }
+#define g_get_monotonic_time runtime_test_clock
 #include "../libfprint/drivers/fte3600/linux_runtime.c"
+#undef g_get_monotonic_time
 #include "../libfprint/drivers/fte3600/linux_firmware.c"
 
 static struct bus *runtime_bus;
 static uint64_t wait_remaining;
 static int irq_enabled=1;
 static int byte_contact=1,byte_unhealthy;
-static int ft9365_release_observation, ft9365_reads, ft9365_release_after;
+static int ft9365_release_observation, ft9365_reads, ft9365_release_after, ft9365_latched_up;
 static GCancellable *cancel_in_poll;
 static gint poll_waiting;
 static uint32_t runtime_spi(uint8_t *data,size_t length)
@@ -34,7 +40,7 @@ static uint32_t runtime_spi(uint8_t *data,size_t length)
        data[2]==0x9a && data[3]==0x82) {
         ++ft9365_reads;
         if(ft9365_release_observation==2) return UINT32_C(0xc0000185);
-        data[6]=0;data[7]=ft9365_reads >= ft9365_release_after ? 0x05 : 0;
+        data[6]=0;data[7]=(ft9365_release_observation==3 ? ft9365_latched_up : ft9365_reads >= ft9365_release_after) ? 0x05 : 0;
         data[8]=data[9]=0;
     }
     if(post_start&&command==0x91&&length==39&&runtime_bus->fixture->model==FTE3600_MODEL_FT9368) {
@@ -55,6 +61,7 @@ static void runtime_sleep(uint64_t ns)
         CHECK(ns<=wait_remaining);wait_remaining-=ns;
     }
     runtime_bus->clock+=ns/1000;
+    if(use_test_clock) test_clock+=ns/1000;
 }
 static int runtime_poll(int timeout)
 {
@@ -196,21 +203,32 @@ static void ft9365_enrollment_release(const struct fixture *f)
     CHECK(!fte3600_linux_runtime_close(r,&d)&&fd_count()==before);
     teardown_bus();
 
-    /* A rejected frame is not an accepted enrollment sample. Stopping its Up
-     * arm permits an immediate replacement without a physical release. */
+    /* A rejected sample remains a physical contact. */
     setup_bus(f);
     CHECK(!fte3600_linux_runtime_open(&c,NULL,&r,&d));
     CHECK(!fte3600_linux_runtime_capture_enroll(r,NULL,10000,&frame,&d));
-    CHECK(runtime_bus->frames==1);
     fte3600_linux_runtime_frame_clear(&frame);
-    CHECK(!fte3600_linux_runtime_discard_enroll_retry(r,NULL,10000,&d));
+    CHECK(fte3600_linux_runtime_capture_enroll(r,NULL,10000,&frame,&d)==FTE3600_RUNTIME_NOT_READY);
+    CHECK(fte3600_linux_runtime_capture(r,NULL,10000,&frame,&d)==FTE3600_RUNTIME_NOT_READY);
+    CHECK(runtime_bus->frames==1);
+    use_test_clock=1;test_clock=1000000;
+    ft9365_release_observation=3;ft9365_latched_up=0;ft9365_reads=0;
+    CHECK(fte3600_linux_runtime_wait_enroll_release(r,NULL,1000,&d)==FTE3600_RUNTIME_TIMEOUT);
+    CHECK(runtime_bus->frames==1);
+    /* The real lift latches after the deadline, before the next worker. */
+    ft9365_latched_up=1;
+    CHECK(!fte3600_linux_runtime_wait_enroll_release(r,NULL,10000,&d));
+    CHECK(runtime_bus->frames==1);
+    ft9365_release_observation=0;
     CHECK(!fte3600_linux_runtime_capture_enroll(r,NULL,10000,&frame,&d));
     CHECK(runtime_bus->frames==2 && frame.status.image_sequence==2);
     fte3600_linux_runtime_frame_clear(&frame);
-    ft9365_release_observation=1;ft9365_reads=0;ft9365_release_after=4;
-    CHECK(!fte3600_linux_runtime_wait_enroll_release(r,NULL,10000,&d));
-    CHECK(ft9365_reads==4 && runtime_bus->frames==2);
-    ft9365_release_observation=0;
+    /* A single re-press remains held. */
+    ft9365_release_observation=3;ft9365_latched_up=0;
+    CHECK(fte3600_linux_runtime_wait_enroll_release(r,NULL,1000,&d)==FTE3600_RUNTIME_TIMEOUT);
+    CHECK(fte3600_linux_runtime_capture_enroll(r,NULL,10000,&frame,&d)==FTE3600_RUNTIME_NOT_READY);
+    CHECK(runtime_bus->frames==2);
+    ft9365_release_observation=0;use_test_clock=0;
     CHECK(!fte3600_linux_runtime_close(r,&d)&&fd_count()==before);teardown_bus();
 
     setup_bus(f);

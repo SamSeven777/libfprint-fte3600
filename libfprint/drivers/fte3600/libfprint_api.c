@@ -303,15 +303,82 @@ test_ft9365_enroll_release (gconstpointer data)
   g_assert_cmpuint (progress_count, ==, 8);
   g_assert_cmpuint (retry_count, ==, timeout ? 1 : 0);
   g_assert_cmpuint (trace_count ("capture-ok"), ==, 8);
-  g_assert_cmpuint (trace_count ("release-ok"), ==, timeout ? 6 : 7);
+  g_assert_cmpuint (trace_count ("release-ok"), ==, 7);
   g_assert_cmpuint (trace_count ("release-timeout"), ==, timeout ? 1 : 0);
-  g_assert_cmpuint (trace_count ("open"), ==, timeout ? 1 : 0);
-  g_assert_cmpuint (trace_count ("close"), ==, timeout ? 1 : 0);
+  g_assert_cmpuint (trace_count ("open"), ==, 0);
+  g_assert_cmpuint (trace_count ("close"), ==, 0);
   g_assert_cmpuint (finger_count (states, FP_FINGER_STATUS_PRESENT), >=, 7);
   g_assert_cmpuint (finger_count (states, FP_FINGER_STATUS_NEEDED), >=, 8);
   g_assert_true (fp_device_close_sync (device, NULL, &error));
   g_assert_no_error (error);
   g_signal_handlers_disconnect_by_data (device, states);
+}
+
+static void fw9369_retry_progress (FpDevice *, gint, FpPrint *, gpointer, GError *);
+
+static void
+test_ft9365_rejected_sample (void)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(FpContext) context = fp_context_new ();
+  FpDevice *device = only_device (context);
+  mode ("ft9365");
+  g_assert_true (fp_device_open_sync (device, NULL, &error));
+  g_assert_no_error (error);
+  g_autoptr(FpPrint) input = g_object_ref_sink (fp_print_new (device));
+  mode ("enroll-retry");
+  reset_trace ();
+  progress_count = retry_count = 0;
+  g_autoptr(FpPrint) print = fp_device_enroll_sync (device, input, NULL,
+                                                    fw9369_retry_progress, NULL, &error);
+  g_assert_no_error (error);
+  g_assert_nonnull (print);
+  g_assert_cmpuint (progress_count, ==, 8);
+  g_assert_cmpuint (retry_count, ==, 1);
+  g_assert_cmpuint (trace_count ("capture-ok"), ==, 9);
+  g_assert_cmpuint (trace_count ("release-ok"), ==, 8);
+  g_assert_cmpuint (trace_count ("open"), ==, 0);
+  g_assert_cmpuint (trace_count ("close"), ==, 0);
+  g_assert_true (fp_device_close_sync (device, NULL, &error));
+  g_assert_no_error (error);
+}
+
+static void
+ft9365_step_timeout_progress (FpDevice *device, gint stage, FpPrint *print,
+                              gpointer data, GError *error)
+{
+  (void) device; (void) print; (void) data;
+  g_assert_no_error (error);
+  g_assert_cmpint (stage, ==, ++progress_count);
+  if (stage == 3)
+    mode ("release-step-timeout");
+}
+
+static void
+test_ft9365_step_timeout (void)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(FpContext) context = fp_context_new ();
+  FpDevice *device = only_device (context);
+  mode ("ft9365");
+  g_assert_true (fp_device_open_sync (device, NULL, &error));
+  g_assert_no_error (error);
+  g_autoptr(FpPrint) input = g_object_ref_sink (fp_print_new (device));
+  mode ("enroll");
+  reset_trace ();
+  progress_count = 0;
+  g_autoptr(FpPrint) print = fp_device_enroll_sync (device, input, NULL,
+                                                    ft9365_step_timeout_progress, NULL, &error);
+  g_assert_null (print);
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+  g_clear_error (&error);
+  g_assert_cmpuint (progress_count, ==, 3);
+  g_assert_cmpuint (trace_count ("capture-ok"), ==, 3);
+  g_assert_cmpuint (trace_count ("release-step-timeout"), ==, 1);
+  g_assert_cmpuint (trace_count ("open"), ==, 0);
+  g_assert_cmpuint (trace_count ("close"), ==, 1);
+  g_assert_true (fp_device_close_sync (device, NULL, &error));
+  g_assert_no_error (error);
 }
 
 static void
@@ -1027,6 +1094,8 @@ main (int argc, char **argv)
   g_test_add_data_func ("/fte3600/release-timeout-recovery", "fw9369", test_release_timeout_recovery);
   g_test_add_data_func ("/fte3600/strip-release-timeout-recovery", "ft9769", test_release_timeout_recovery);
   g_test_add_func ("/fte3600/strip-retries", test_strip_retries);
+  g_test_add_func ("/fte3600/ft9365-step-timeout", test_ft9365_step_timeout);
+  g_test_add_func ("/fte3600/ft9365-rejected-sample", test_ft9365_rejected_sample);
   g_test_add_func ("/fte3600/fw9369-action-lifecycle", test_fw9369_action_lifecycle);
   g_test_add_func ("/fte3600/suspend-fallback", test_suspend_fallback);
   g_test_add_func ("/fte3600/template-cache", test_template_cache);

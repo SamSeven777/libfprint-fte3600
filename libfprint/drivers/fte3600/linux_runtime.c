@@ -466,15 +466,24 @@ contact (struct fte3600_linux_runtime *r)
 }
 static enum fte3600_linux_runtime_error
 wait_fw_release (struct fte3600_linux_runtime            *r,
-                 struct fte3600_linux_runtime_diagnostic *d)
+                 struct fte3600_linux_runtime_diagnostic *d, int retain_ft9365_timeout, gint64 prompt_deadline)
 {
   enum fte3600_linux_runtime_error rc;
 
   for (;;)
     {
-      if (cancelled (r))
+      if (r->cancellable && g_cancellable_is_cancelled (r->cancellable))
         {
-          rc = wait_error (r, ECANCELED, d);
+          rc = result (d, FTE3600_RUNTIME_CANCELLED, ECANCELED, FTE3600_DEVICE_CANCELLED);
+          break;
+        }
+      /* Only an elapsed deadline between completed polling steps is safe to
+       * resume. Errors from a step, including timeouts, retire the owner. */
+      if (g_get_monotonic_time () >= prompt_deadline)
+        {
+          rc = result (d, FTE3600_RUNTIME_TIMEOUT, ETIMEDOUT, FTE3600_DEVICE_OK);
+          if (retain_ft9365_timeout && r->ft9365_release_pending)
+            return rc;
           break;
         }
       int released = 0;
@@ -492,17 +501,21 @@ wait_fw_release (struct fte3600_linux_runtime            *r,
           rc = session_error (r, e, d);
           break;
         }
-      if (cancelled (r))
+      if (r->cancellable && g_cancellable_is_cancelled (r->cancellable))
         {
-          rc = wait_error (r, ECANCELED, d);
+          rc = result (d, FTE3600_RUNTIME_CANCELLED, ECANCELED, FTE3600_DEVICE_CANCELLED);
           break;
         }
+      /* A completed Up is authoritative even if its step crossed deadline. */
       if (released)
         return FTE3600_RUNTIME_OK;
-      uint32_t ms = remaining (r);
+      gint64 us = prompt_deadline - g_get_monotonic_time ();
+      uint32_t ms = us <= 0 ? 0 : (uint32_t) ((us + 999) / 1000);
       if (!ms)
         {
-          rc = wait_error (r, ETIMEDOUT, d);
+          rc = result (d, FTE3600_RUNTIME_TIMEOUT, ETIMEDOUT, FTE3600_DEVICE_OK);
+          if (retain_ft9365_timeout && r->ft9365_release_pending)
+            return rc;
           break;
         }
       r->device.io.wait_ms (r->device.io.context, ms < 20 ? ms : 20);
@@ -525,13 +538,13 @@ capture (struct fte3600_linux_runtime *r,
   diagnostic_clear (d);
   if(!r || !r->session || !frame || frame->pixels || !timeout)
     return result (d, FTE3600_RUNTIME_INVALID_ARGUMENT, EINVAL, FTE3600_DEVICE_OK);
-  if(r->needs_reopen)
+  if(r->needs_reopen || r->ft9365_release_pending)
     return result (d, FTE3600_RUNTIME_NOT_READY, 0, FTE3600_DEVICE_NOT_READY);
   begin (r, cancel, timeout);
   fte3600_device_get_status (r->session, &next.status);
   if(next.status.model == FTE3600_MODEL_FW9369)
     {
-      rc = wait_fw_release (r, d);
+      rc = wait_fw_release (r, d, 0, r->deadline);
       if(rc)
         goto done;
       /* Startup/release already armed Down. Draining or rearming here can
@@ -688,9 +701,9 @@ fte3600_linux_runtime_capture_enroll (struct fte3600_linux_runtime *r, GCancella
 {
   return capture (r, cancel, timeout, frame, d, 1);
 }
-enum fte3600_linux_runtime_error
-fte3600_linux_runtime_wait_release (struct fte3600_linux_runtime *r,
-                                    GCancellable *cancel, uint32_t timeout, struct fte3600_linux_runtime_diagnostic *d)
+static enum fte3600_linux_runtime_error
+wait_release (struct fte3600_linux_runtime *r,
+              GCancellable *cancel, uint32_t timeout, struct fte3600_linux_runtime_diagnostic *d, int enrollment)
 {
   struct fte3600_device_status status;
   enum fte3600_linux_runtime_error rc;
@@ -706,11 +719,15 @@ fte3600_linux_runtime_wait_release (struct fte3600_linux_runtime *r,
     return result (d, FTE3600_RUNTIME_RELEASE_UNSUPPORTED, ENOTSUP, FTE3600_DEVICE_UNSUPPORTED);
   if(status.state != FTE3600_DEVICE_IDLE)
     return result (d, FTE3600_RUNTIME_NOT_READY, 0, FTE3600_DEVICE_NOT_READY);
-  begin (r, cancel, timeout);
+  int retain_up = enrollment && r->ft9365_release_pending;
+  /* A prompt deadline is not a board cancellation: board wait callbacks latch
+   * cancellation as an I/O failure. Keep the already-armed detector live. */
+  begin (r, cancel, retain_up ? 0 : timeout);
+  gint64 prompt_deadline = retain_up ? g_get_monotonic_time () + (gint64) timeout * 1000 : r->deadline;
   if(status.model == FTE3600_MODEL_FW9369 || status.model == FTE3600_MODEL_FT9769 || r->ft9365_release_pending)
     {
       /* Poll the session's release step; only FW9369 can ask for recovery. */
-      rc = wait_fw_release (r, d);
+      rc = wait_fw_release (r, d, retain_up, prompt_deadline);
       if (!rc && r->ft9365_release_pending)
         r->ft9365_release_pending = 0;
       end (r);
@@ -740,11 +757,16 @@ fte3600_linux_runtime_wait_release (struct fte3600_linux_runtime *r,
   return rc;
 }
 enum fte3600_linux_runtime_error
+fte3600_linux_runtime_wait_release (struct fte3600_linux_runtime *r, GCancellable *cancel,
+                                    uint32_t timeout, struct fte3600_linux_runtime_diagnostic *d)
+{
+  return wait_release (r, cancel, timeout, d, 0);
+}
+enum fte3600_linux_runtime_error
 fte3600_linux_runtime_wait_enroll_release (struct fte3600_linux_runtime *r, GCancellable *cancel,
                                           uint32_t timeout, struct fte3600_linux_runtime_diagnostic *d)
 {
   struct fte3600_device_status status;
-  enum fte3600_device_error e;
   if (!r || !r->session || !timeout)
     return result (d, FTE3600_RUNTIME_INVALID_ARGUMENT, EINVAL, FTE3600_DEVICE_OK);
   if (r->needs_reopen)
@@ -755,7 +777,7 @@ fte3600_linux_runtime_wait_enroll_release (struct fte3600_linux_runtime *r, GCan
   if (status.model == FTE3600_MODEL_FT9365 && status.chip_id == 0x9365 && !r->ft9365_release_pending)
     {
       begin (r, cancel, timeout);
-      e = fte3600_device_ft9365_arm_up (r->session);
+      enum fte3600_device_error e = fte3600_device_ft9365_arm_up (r->session);
       end (r);
       if (e)
         {
@@ -764,36 +786,19 @@ fte3600_linux_runtime_wait_enroll_release (struct fte3600_linux_runtime *r, GCan
         }
       r->ft9365_release_pending = 1;
     }
-  return fte3600_linux_runtime_wait_release (r, cancel, timeout, d);
+  return wait_release (r, cancel, timeout, d, 1);
 }
+/* Kept for callers of the previous API: a rejected sample still requires Up. */
 enum fte3600_linux_runtime_error
 fte3600_linux_runtime_discard_enroll_retry (struct fte3600_linux_runtime *r, GCancellable *cancel,
                                           uint32_t timeout, struct fte3600_linux_runtime_diagnostic *d)
 {
-  enum fte3600_device_error e;
   diagnostic_clear (d);
   if (!r || !r->session || !timeout)
     return result (d, FTE3600_RUNTIME_INVALID_ARGUMENT, EINVAL, FTE3600_DEVICE_OK);
   if (r->needs_reopen || !r->ft9365_release_pending)
     return result (d, FTE3600_RUNTIME_NOT_READY, 0, FTE3600_DEVICE_NOT_READY);
-  begin (r, cancel, timeout);
-  e = fte3600_device_ft9365_stop_up (r->session);
-  if (e)
-    {
-      r->needs_reopen = 1;
-      end (r);
-      return session_error (r, e, d);
-    }
-  if (cancelled (r))
-    {
-      enum fte3600_linux_runtime_error rc = wait_error (r, ECANCELED, d);
-      r->needs_reopen = 1;
-      end (r);
-      return rc;
-    }
-  r->ft9365_release_pending = 0;
-  end (r);
-  return FTE3600_RUNTIME_OK;
+  return fte3600_linux_runtime_wait_enroll_release (r, cancel, timeout, d);
 }
 enum fte3600_linux_runtime_error
 fte3600_linux_runtime_get_status (const struct fte3600_linux_runtime *r,
