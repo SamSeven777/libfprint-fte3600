@@ -338,13 +338,27 @@ worker (GTask *task, gpointer source, gpointer task_data, GCancellable *cancel)
   if (self->needs_release)
     {
       enum fte3600_linux_runtime_error release =
+        work->action == FPI_DEVICE_ACTION_ENROLL ?
+        fte3600_linux_runtime_wait_enroll_release (self->runtime, cancel,
+                                                    self->identity.backend_model == 0x9365 ? 8000 : RELEASE_PROMPT_MS,
+                                                    &diag) :
         fte3600_linux_runtime_wait_release (self->runtime, cancel, RELEASE_PROMPT_MS, &diag);
       if (release == FTE3600_RUNTIME_TIMEOUT)
         {
-          /* Polling release may time out during maintenance or a raw scan.
-           * Those runtimes require a fresh owner before another operation;
-           * FT9368's contact-only timeout can keep waiting on this owner. */
-          hardware_failed = self->identity.backend_model == 0x9369 ||
+          if (work->action == FPI_DEVICE_ACTION_ENROLL &&
+              self->identity.backend_model == 0x9365 &&
+              diag.device_error != FTE3600_DEVICE_OK)
+            {
+              error = runtime_error (&diag);
+              hardware_failed = TRUE;
+              goto out;
+            }
+          /* FT9365 enrollment keeps its armed Up detector across a healthy
+           * polling deadline; other polling owners require cold recovery. */
+          hardware_failed = (self->identity.backend_model == 0x9365 &&
+                             (work->action != FPI_DEVICE_ACTION_ENROLL ||
+                              diag.device_error != FTE3600_DEVICE_OK)) ||
+                            self->identity.backend_model == 0x9369 ||
                             self->identity.backend_model == 0x9769;
           error = fpi_device_retry_new_msg (FP_DEVICE_RETRY_REMOVE_FINGER,
                                             "Lift your finger from the sensor");
@@ -360,7 +374,10 @@ worker (GTask *task, gpointer source, gpointer task_data, GCancellable *cancel)
       if (!release)
         observe_finger (task, FP_FINGER_STATUS_NEEDED);
     }
-  if (fte3600_linux_runtime_capture (self->runtime, cancel, 30000, &work->frame, &diag))
+  enum fte3600_linux_runtime_error capture_result = work->action == FPI_DEVICE_ACTION_ENROLL ?
+    fte3600_linux_runtime_capture_enroll (self->runtime, cancel, 30000, &work->frame, &diag) :
+    fte3600_linux_runtime_capture (self->runtime, cancel, 30000, &work->frame, &diag);
+  if (capture_result)
     {
       error = runtime_error_for_action (self, &diag, work->action);
       hardware_failed = TRUE;
@@ -666,7 +683,10 @@ start_work (FpDevice *device)
   self->worker_active = TRUE;
   if (work->action != FPI_DEVICE_ACTION_OPEN && work->action != FPI_DEVICE_ACTION_CLOSE)
     fpi_device_report_finger_status (device, self->needs_release &&
-                                     (self->identity.backend_model == 0x9368 ||
+                                     ((work->action == FPI_DEVICE_ACTION_ENROLL &&
+                                       self->identity.backend_model == 0x9365 &&
+                                       self->identity.chip_id == 0x9365) ||
+                                      self->identity.backend_model == 0x9368 ||
                                       self->identity.backend_model == 0x9769) ?
                                      FP_FINGER_STATUS_PRESENT : FP_FINGER_STATUS_NEEDED);
   task = g_task_new (device, self->worker_cancel, complete, NULL);
