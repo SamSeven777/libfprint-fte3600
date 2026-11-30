@@ -566,6 +566,11 @@ wait_fw_release (struct fte3600_linux_runtime            *r,
           break;
         }
       r->device.io.wait_ms (r->device.io.context, ms < 20 ? ms : 20);
+      if (r->device.io.error (r->device.io.context))
+        {
+          rc = session_error (r, FTE3600_DEVICE_PLATFORM_ERROR, d);
+          break;
+        }
     }
   /* Partial maintenance or cancellation cannot be followed by capture on
   * this owner. Closing and reopening performs explicit cold recovery. */

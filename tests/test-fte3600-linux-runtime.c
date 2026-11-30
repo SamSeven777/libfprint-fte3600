@@ -17,6 +17,7 @@
 #include "test-fte3600-device-session.c"
 #undef main
 static int use_test_clock;
+static int stale_after_sleep;
 static gint64 test_clock;
 static gint64 runtime_test_clock(void)
 { return use_test_clock ? test_clock : g_get_monotonic_time(); }
@@ -63,6 +64,10 @@ static void runtime_sleep(uint64_t ns)
     }
     runtime_bus->clock+=ns/1000;
     if(use_test_clock) test_clock+=ns/1000;
+    if(stale_after_sleep) {
+        stale_after_sleep=0;
+        write_value(glue,"fte3600_generation","1\n");
+    }
 }
 static int runtime_poll(int timeout)
 {
@@ -252,6 +257,20 @@ static void ft9365_enrollment_release(const struct fixture *f)
     CHECK(runtime_bus->frames==1);
     ft9365_release_observation=0;
     CHECK(!fte3600_linux_runtime_close(r,&d)&&fd_count()==before);teardown_bus();
+    /* Lease expiry during the final sleep must beat the removal prompt. */
+    setup_bus(f);
+    CHECK(!fte3600_linux_runtime_open(&c,NULL,&r,&d));
+    CHECK(!fte3600_linux_runtime_capture_enroll(r,NULL,10000,&frame,&d));
+    fte3600_linux_runtime_frame_clear(&frame);
+    use_test_clock=1;test_clock=1000000;
+    ft9365_release_observation=3;ft9365_latched_up=0;
+    stale_after_sleep=1;
+    enum fte3600_linux_runtime_error release_rc = fte3600_linux_runtime_wait_enroll_release(r,NULL,1,&d);
+    CHECK(release_rc==FTE3600_RUNTIME_IO && d.system_error==ESTALE && r->needs_reopen);
+    CHECK(fte3600_linux_runtime_capture_enroll(r,NULL,10000,&frame,&d)==FTE3600_RUNTIME_NOT_READY);
+    ft9365_release_observation=0;use_test_clock=0;
+    (void)fte3600_linux_runtime_close(r,&d);
+    CHECK(fd_count()==before);teardown_bus();
     puts("runtime FT9365 enrollment requires physical Up before another frame");
 }
 static gpointer glib_cancel_thread(gpointer cancel)
