@@ -32,7 +32,7 @@ option as needed. BRISK authentication is enabled with the FTE3600 driver.
 
 ```sh
 sudo ./scripts/setup-fte3600.sh install-kernel
-./scripts/fte3600-tool.sh check
+sudo ./scripts/fte3600-tool.sh check
 cat /sys/module/spidev/parameters/bufsiz
 ```
 
@@ -101,7 +101,7 @@ devices, suspend/resume results and pending fixes.
 
 ## Troubleshooting and removal
 
-Run `./scripts/fte3600-tool.sh check`, collect a `probe` report, and inspect
+Run `sudo ./scripts/fte3600-tool.sh check`, collect a `probe` report, and inspect
 `journalctl -u fprintd -b`. These cover device pairing, permissions, firmware
 and startup errors. Include the tested commit in a hardware report.
 

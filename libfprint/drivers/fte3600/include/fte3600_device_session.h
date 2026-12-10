@@ -103,6 +103,8 @@ struct fte3600_device_status
    * the reference in the last accepted raw frame: how much of the strip the
    * finger actually covered. */
   int      raw_contact;
+  struct fte3600_ft93xx_startup_diagnostics modern_startup;
+  unsigned modern_startup_ran, modern_startup_status;
 };
 struct fte3600_device_session;
 /* create copies configuration/callback tables, owns all mutable family state

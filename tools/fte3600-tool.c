@@ -169,6 +169,20 @@ diagnostic (const struct fte3600_linux_runtime_diagnostic *d)
       if (d->component_error == FTE3600_FACTORY_INTEGRATION_UNCONFIRMED_IDENTITY)
         puts ("Identity unconfirmed; the profile above is not a confirmed chip identification.");
     }
+  if (d->modern_startup_ran)
+    {
+      const struct fte3600_ft93xx_startup_diagnostics *s = &d->modern_startup;
+      const struct fte3600_ft93xx_diagnostics *t = &s->transport;
+      printf ("Calibration: status=%u complete=%u\n"
+              "Finger detection: baseline-valid=%u search-failures=%u readiness-timeouts=%u\n"
+              "Image calibration: search-failures=%u mode-timeouts=%u readiness-timeouts=%u\n"
+              "Calibration transport: exhausted=%u unacknowledged idle=%u mode=%u ready=%u voltage=%u spi-mode=%u\n",
+              d->modern_startup_status, s->completed,
+              s->fdt.baseline_valid, s->fdt.search_failures, s->fdt.readiness_timeouts,
+              s->image.search_failures, s->image.mode_timeouts, s->image.readiness_timeouts,
+              t->exhausted_transactions, t->idle_unacknowledged, t->mode_unacknowledged,
+              t->ready_unacknowledged, t->voltage_unacknowledged, t->spi_mode_unacknowledged);
+    }
   if (d->firmware_file[0])
     printf ("Firmware file: %s\n", d->firmware_file);
   printf ("SPI mode: ACPI=%u last=%u CS-control=%u CS-retry=%u\n",

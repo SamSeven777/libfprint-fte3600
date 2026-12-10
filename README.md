@@ -38,7 +38,10 @@ and await hardware validation; see
 | OneMix 4 | FT9769-class, chip `0x9391`, ACPI `FTE6600` | Re-enrollment and verification confirmed by the contributor in merged [#11](https://github.com/SamSeven777/libfprint-fte3600/pull/11). |
 | ONEXPLAYER X2 Mini | FT9365, chip `0x9365` | Enrollment and unlock reported working with the contributor's downstream finger-lift fix. [#15](https://github.com/SamSeven777/libfprint-fte3600/pull/15) ports the fix to this driver; its follow-up release-timeout changes still need hardware validation. |
 
-Medion Akoya E3224 testing remains in progress ([#1](https://github.com/SamSeven777/libfprint-fte3600/issues/1)).
+Medion Akoya E3224 (FW9369, raw ID `0x9362`): startup, enrollment and two
+verification attempts passed on `58c49a6`. The report also shows intermittent
+enrollment errors. Current main still needs hardware retesting
+([report](https://github.com/SamSeven777/libfprint-fte3600/issues/1#issuecomment-7583627978)).
 Sixunited DNTU has a hardware compatibility report, without driver testing yet
 ([#14](https://github.com/SamSeven777/libfprint-fte3600/issues/14)).
 

@@ -211,6 +211,12 @@ diagnostic_context (struct fte3600_linux_runtime            *r,
       d->model = s.model;
       d->raw_id = s.raw_id;
       d->chip_id = s.chip_id;
+      d->modern_startup_ran = s.modern_startup_ran;
+      if (s.modern_startup_ran)
+        {
+          d->modern_startup = s.modern_startup;
+          d->modern_startup_status = s.modern_startup_status;
+        }
     }
   if(r->board && !fte3600_linux_board_get_info (r->board, &info))
     {

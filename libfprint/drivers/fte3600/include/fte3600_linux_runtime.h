@@ -37,6 +37,8 @@ struct fte3600_linux_runtime_diagnostic
   uint16_t raw_id, chip_id;
   uint32_t acpi_mode, last_configured_mode;
   unsigned cs_control, cs_retry_attempted;
+  struct fte3600_ft93xx_startup_diagnostics modern_startup;
+  unsigned modern_startup_ran, modern_startup_status;
 };
 /* Optional per-FpDevice identity hint. Contains no fds, baseline or readiness.
  * Zero initialize; keep only through a healthy close. open consumes it and

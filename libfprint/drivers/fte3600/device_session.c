@@ -380,6 +380,12 @@ identify_ready (struct fte3600_device_session *s)
       s->status.height = p->geometry.height;
       s->status.extra_rows = p->geometry.extra_rows;
       s->status.calibrated_image_dac = p->state.dac;
+      if (r->modern_ran)
+        {
+          s->status.modern_startup = *d;
+          s->status.modern_startup_ran = 1;
+          s->status.modern_startup_status = r->child_status;
+        }
       if (!r->modern_ran || r->child_status || !d->completed || !d->fdt.baseline_valid ||
           d->fdt.search_failures || d->fdt.readiness_timeouts || d->image.search_failures ||
           d->image.mode_timeouts || d->image.readiness_timeouts || modern_transport_bad (&d->transport))
@@ -506,6 +512,7 @@ fte3600_device_start (struct fte3600_device_session *s)
   s->status.image_available = 0;
   s->status.startup_complete = 0;
   s->status.calibration_complete = 0;
+  s->status.modern_startup_ran = 0;
   s->status.raw_id = s->status.chip_id = s->status.width = s->status.height = s->status.extra_rows = 0;
   s->status.baseline_crc = 0;
   s->status.calibrated_image_dac = 0;
