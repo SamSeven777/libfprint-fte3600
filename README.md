@@ -35,6 +35,7 @@ and await hardware validation; see
 | --- | --- | --- |
 | One-Netbook A1 | FT9361 | Hardware-confirmed on this project's original test device. |
 | GPD Pocket 3 (G1621-02) | FW9369, raw ID `0x9362` | Enrollment, repeated verification, S3 suspend/resume, and lock-screen unlock passed on `6efa376` ([report](https://github.com/SamSeven777/libfprint-fte3600/issues/2#issuecomment-6212129012)). The additional calibration-recovery fix in [#13](https://github.com/SamSeven777/libfprint-fte3600/pull/13) still needs hardware validation. |
+| ASUS Vivobook X1605ZA (X1605ZAC) | FW9369, raw ID `0x9362` | Enrollment, verification, lock-screen unlock, and post-suspend verification passed on Arch Linux with `73ff9cd` ([#19](https://github.com/SamSeven777/libfprint-fte3600/issues/19)). |
 | OneMix 4 | FT9769-class, chip `0x9391`, ACPI `FTE6600` | Re-enrollment and verification confirmed by the contributor in merged [#11](https://github.com/SamSeven777/libfprint-fte3600/pull/11). |
 | ONEXPLAYER X2 Mini | FT9365, chip `0x9365` | Enrollment and unlock reported working with the contributor's downstream finger-lift fix. [#15](https://github.com/SamSeven777/libfprint-fte3600/pull/15) ports the fix to this driver; its follow-up release-timeout changes still need hardware validation. |
 
