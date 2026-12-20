@@ -1123,7 +1123,8 @@ summarize_fifo_words (const uint8_t *payload, size_t samples,
 
 static int
 navigation_capture (const struct navigation_operation *op,
-                    struct fte3600_ft93xx_fifo_summary  *summary)
+                    struct fte3600_ft93xx_fifo_summary  *summary,
+                    int                                *acknowledged)
 {
   uint16_t word;
   uint8_t byte = 0;
@@ -1195,6 +1196,8 @@ navigation_capture (const struct navigation_operation *op,
       op->diagnostics->last_mode_reply = byte;
       op->diagnostics->last_readiness_reply = word;
     }
+  if (acknowledged != NULL)
+    *acknowledged = byte == 0x58 && (word & 0x20) != 0;
   if (!ft93xx_read_fifo (&op->wire, (uint8_t *) op->pixels, 2 * op->samples))
     return 0;
   if (summary != NULL)
@@ -1264,7 +1267,7 @@ navigation_refine (const struct navigation_operation *op)
   op->state->dac = (uint8_t) (previous_dac + (left > 20 ? 1 : -1));
   if (op->diagnostics != NULL)
     ++op->diagnostics->refinement_captures;
-  if (!navigation_capture (op, NULL))
+  if (!navigation_capture (op, NULL, NULL))
     return 0;
   navigation_tails (op, &left, &right);
   if ((unsigned int) left + right < previous_total)
@@ -1289,6 +1292,8 @@ navigation_search (const struct navigation_operation *op)
     }
   unsigned int previous_dac = op->state->dac, previous_statistic = 0;
   unsigned int lower = 0, upper = c->max_dac;
+  int below_target = -1, above_target = c->max_dac + 1;
+  int previous_acknowledged = !c->probe_ft9769_low10;
   if (op->state->dac < 5 || op->state->dac > c->max_dac - 5)
     op->state->dac = c->default_dac;
   for (unsigned int iteration = 0; iteration < 50; ++iteration)
@@ -1297,7 +1302,8 @@ navigation_search (const struct navigation_operation *op)
       struct fte3600_ft93xx_image_trace_entry *entry = NULL;
       if (d != NULL && d->trace_count < FTE3600_FT93XX_IMAGE_TRACE_CAPACITY)
         entry = &d->trace[d->trace_count];
-      if (!navigation_capture (op, entry == NULL ? NULL : &entry->fifo))
+      int acknowledged;
+      if (!navigation_capture (op, entry == NULL ? NULL : &entry->fifo, &acknowledged))
         return -1;
       unsigned int median = navigation_statistic (op, 1), current = op->state->dac;
       if (entry != NULL)
@@ -1310,15 +1316,22 @@ navigation_search (const struct navigation_operation *op)
           entry->mode_reply = d->last_mode_reply;
           d->trace_count++;
         }
-      if (median <= 868 && previous_statistic > 868 && current + 1 == previous_dac)
+      if (c->probe_ft9769_low10 && !acknowledged)
+        {
+          previous_acknowledged = 0;
+          continue;
+        }
+      if (previous_acknowledged && median <= 868 && previous_statistic > 868 &&
+          current + 1 == previous_dac)
         {
           op->state->dac = (uint8_t) previous_dac;
           c->statistic = (uint16_t) previous_statistic;
-          if (!navigation_capture (op, NULL) || !navigation_refine (op))
+          if (!navigation_capture (op, NULL, NULL) || !navigation_refine (op))
             return -1;
           return 1;
         }
-      if (median > 868 && previous_statistic <= 868 && current == previous_dac + 1)
+      if (previous_acknowledged && median > 868 && previous_statistic <= 868 &&
+          current == previous_dac + 1)
         {
           c->statistic = (uint16_t) median;
           return navigation_refine (op) ? 1 : -1;
@@ -1326,6 +1339,35 @@ navigation_search (const struct navigation_operation *op)
       if (iteration == 49)
         break;
       previous_dac = current;
+      previous_statistic = median;
+      previous_acknowledged = 1;
+      if (c->probe_ft9769_low10)
+        {
+          int dac = (int) current;
+          if (median <= 868)
+            {
+              if (dac > below_target)
+                below_target = dac;
+              if (dac >= above_target)
+                above_target = c->max_dac + 1;
+            }
+          else
+            {
+              if (dac < above_target)
+                above_target = dac;
+              if (dac <= below_target)
+                below_target = -1;
+            }
+          /* Keep acknowledged bounds across non-adjacent samples. Confirm the
+           * crossing on consecutive captures once the bounds are adjacent. */
+          if (below_target >= 0 && above_target <= c->max_dac)
+            {
+              op->state->dac = (uint8_t) (above_target - below_target == 1 ?
+                                        (dac == below_target ? above_target : below_target) :
+                                        (below_target + above_target) / 2);
+              continue;
+            }
+        }
       uint8_t next;
       int increasing = 0;
       if (median < 500)
@@ -1363,7 +1405,7 @@ navigation_search (const struct navigation_operation *op)
       if (increasing && next >= c->max_dac)
         {
           op->state->dac = (uint8_t) (c->max_dac - 5);
-          if (!navigation_capture (op, NULL))
+          if (!navigation_capture (op, NULL, NULL))
             return -1;
           c->statistic = navigation_statistic (op, 1);
           if (!navigation_refine (op))
@@ -1371,7 +1413,6 @@ navigation_search (const struct navigation_operation *op)
           break;
         }
       op->state->dac = next;
-      previous_statistic = median;
     }
   op->state->dac = c->default_dac;
   if (op->diagnostics != NULL)
@@ -1416,7 +1457,7 @@ fte3600_ft93xx_image_cal_run (
   switch (action)
     {
     case FTE3600_FT93XX_IMAGE_CAPTURE:
-      return navigation_capture (&op, NULL) ? FTE3600_FT93XX_OK : error;
+      return navigation_capture (&op, NULL, NULL) ? FTE3600_FT93XX_OK : error;
 
     case FTE3600_FT93XX_IMAGE_STATISTIC:
       result->statistic = navigation_statistic (&op, mode);

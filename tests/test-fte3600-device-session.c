@@ -370,6 +370,75 @@ static void lebook_low10_calibration(void)
     }
     CHECK(0);
 }
+
+struct lebook_search_bus {
+    unsigned dac, captures, initial_timeouts;
+    uint8_t mode_reply;
+};
+static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
+{
+    struct lebook_search_bus *bus = context;
+    if (length == 3 && (buffer[0] == 0x5a || buffer[0] == 0xc0))
+        bus->mode_reply = 0x50;
+    if (length == 3 && buffer[0] == 0xc8) {
+        bus->captures++;
+        bus->mode_reply = bus->captures > bus->initial_timeouts ? 0x58 : 0;
+    }
+    if (length == 5 && buffer[0] == 8 && buffer[1] == 0xf7 && buffer[2] == 0x80)
+        buffer[4] = bus->mode_reply;
+    if (length >= 8 && buffer[0] == 5 && buffer[2] == 0x98 && buffer[3] == 0x01)
+        bus->dac = buffer[7];
+    if (length >= 10 && buffer[0] == 4 && buffer[1] == 0xfb) {
+        int readiness = buffer[2] == 0x9a && buffer[3] == 0x82;
+        memset(buffer + 6, 0, length - 6);
+        if (readiness && bus->mode_reply == 0x58)
+            buffer[7] = 0x20;
+    }
+    if (length >= 8 && buffer[0] == 6 && buffer[1] == 0xf9) {
+        /* Approximate the two sides of the measured LeBook crossing.
+         * An unacknowledged frame deliberately yields a misleading median. */
+        int value = bus->mode_reply == 0x58 ? 844 + 45 * ((int) bus->dac - 189) : 1023;
+        unsigned pixel = (unsigned) (value < 0 ? 0 : value > 1023 ? 1023 : value);
+        for (size_t i = 6; i + 1 < length - 2; i += 2) {
+            buffer[i] = (uint8_t) (pixel >> 8);
+            buffer[i + 1] = (uint8_t) pixel;
+        }
+    }
+    return 0;
+}
+static void lebook_wait_ms(void *context, uint32_t milliseconds)
+{
+    (void) context;
+    (void) milliseconds;
+}
+static void lebook_search_crossing(void)
+{
+    test_name = "LeBook image search retains bounds across DAC jumps";
+    struct lebook_search_bus bus = { .initial_timeouts = 2 };
+    const struct fte3600_ft93xx_io io = { &bus, lebook_search_spi, lebook_wait_ms };
+    struct fte3600_ft93xx_state state = {0};
+    struct fte3600_ft93xx_image_controller controller;
+    struct fte3600_ft93xx_image_result result;
+    struct fte3600_ft93xx_image_diagnostics d;
+    uint16_t pixels[FTE3600_FT93XX_STARTUP_SAMPLES];
+    CHECK(fte3600_ft93xx_configuration(0x9391, 0, &state) == FTE3600_FT93XX_OK);
+    CHECK(fte3600_ft93xx_image_controller_defaults(0x9391, 0, &controller) == FTE3600_FT93XX_OK);
+    controller.probe_ft9769_low10 = 1;
+    CHECK(fte3600_ft93xx_image_cal_run(0x9391, 0x9391, &state, &controller,
+                                     FTE3600_FT93XX_IMAGE_SEARCH, 1, pixels,
+                                     FTE3600_FT93XX_STARTUP_SAMPLES, &result, &io, &d) ==
+          FTE3600_FT93XX_OK);
+    CHECK(d.search_failures == 0 && d.mode_timeouts == 2 && d.readiness_timeouts == 2);
+    CHECK(d.trace_count >= 5 && d.trace_count < 50);
+    CHECK(d.trace[0].dac == 124 && d.trace[1].dac == 124 && d.trace[2].dac == 124);
+    const struct fte3600_ft93xx_image_trace_entry *first = &d.trace[d.trace_count - 2];
+    const struct fte3600_ft93xx_image_trace_entry *second = first + 1;
+    CHECK((first->dac == 189 && second->dac == 190) || (first->dac == 190 && second->dac == 189));
+    CHECK(first->mode_reply == 0x58 && second->mode_reply == 0x58);
+    CHECK((first->readiness_reply & 0x20) && (second->readiness_reply & 0x20));
+    CHECK(state.dac == 190);
+    puts("PASS LeBook image search confirms both sides of the measured crossing");
+}
 static void incomplete_calibration(void)
 {
     test_name="compatibility success is not acknowledged calibration";
@@ -551,5 +620,6 @@ int main(void)
         if(!fixtures[i].unconfirmed_stop && fixtures[i].model!=FTE3600_MODEL_FW9369)scenario(&fixtures[i]);
     }
     lebook_low10_calibration();
+    lebook_search_crossing();
     running_application_open();raw_array_edges();raw_reference_contamination();missing_firmware();incomplete_calibration();refuse_guessed_firmware();legacy_terminal_recovery_errors();puts("PASS missing/mismatched firmware; real start→arm→capture, baseline reuse, geometry, cancel, failure and recovery");return 0;
 }
