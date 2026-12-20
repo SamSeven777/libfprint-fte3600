@@ -61,6 +61,8 @@ A running application can qualify after a reboot or resume; otherwise the
 same open falls back to full initialization. The FT9361 timings above do not
 predict timings on another chip.
 
+<a name="fw9369-test-branch-identity-reuse-with-fresh-calibration"></a>
+
 ## FW9369 identity reuse with fresh calibration
 
 The [older Pocket 3 report](https://github.com/SamSeven777/libfprint-fte3600/issues/2#issuecomment-6006608845)
