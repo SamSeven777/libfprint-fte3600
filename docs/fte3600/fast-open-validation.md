@@ -61,7 +61,7 @@ A running application can qualify after a reboot or resume; otherwise the
 same open falls back to full initialization. The FT9361 timings above do not
 predict timings on another chip.
 
-## FW9369 test branch: identity reuse with fresh calibration
+## FW9369 identity reuse with fresh calibration
 
 The [older Pocket 3 report](https://github.com/SamSeven777/libfprint-fte3600/issues/2#issuecomment-6006608845)
 contains a patch against `549767a`. That backend retained identity, glue path,
@@ -76,8 +76,9 @@ prompt on `6efa376`, compared with 1.4–2 s on `1270b39`.
 Current main uses separate Linux runtime/session objects and reconstructs its
 calibration state on every open. Close frees those objects and releases the
 board resources; it does not implement the old backend's C1 shutdown command.
-The old SSM patch therefore cannot be applied directly. This branch ports its
-identity-reuse and reset-before-ID ordering, retaining full fresh calibration:
+[PR #17](https://github.com/SamSeven777/libfprint-fte3600/pull/17) ported the
+identity-reuse and reset-before-ID ordering to `main`, retaining full fresh
+calibration:
 
 - A successful FW9369 open records only the SPI/GPIO/UIO pair, generation,
   ACPI mode, CS capability and working CS polarity in the owning FpDevice.
@@ -114,10 +115,16 @@ Enrollment completed 8/8, including release-timeout recovery retaining 5/8
 and 6/8 stages. A newly enrolled template matched 5/5, and lock-screen
 authentication worked. Cancellation invalidated the hint as expected.
 The older template matched 3/7 before re-enrollment; the cause is unresolved.
-The calibration-failure branch of #13 and idle power remain untested.
+In the [November 28 retest](https://github.com/SamSeven777/libfprint-fte3600/pull/17#issuecomment-7238995877),
+both builds exercised the remove-finger, recalibrate and touch-again flow.
+The baseline subsequently matched and unlocked. The candidate returned one
+no-match before the client cancelled, then closed cleanly. Whole-system power
+after close averaged 3.57 W on the baseline and 3.59 W on the candidate, within
+the measured spread.
 
-Verification pending across suspend produced fprintd Release/Claim errors
-and an open-device cleanup warning. This was not compared with the baseline.
+Verification pending across suspend produced the same fprintd Release/Claim
+errors on the baseline and candidate. The daemon exited on resume. This leaves
+same-process resume unresolved.
 The existing framework cancels active operations when suspend is unsupported
 and waits for driver completion. It forbids public close until resume;
 `fp_device_is_open()` remains true until the client closes the public device,
@@ -140,10 +147,10 @@ runtime code and LTO remain unchanged.
 
 ### Hardware test
 
-Use `feature/fw9369-fast-open`. Its merge commit `18147ef` combines main
-`96997d7` with PR #13 (`4decc0c`) and is the comparison baseline before the new
-optimization. Build the baseline and branch head with the same options from
-[the installation guide](install.md), recording each full commit. Keep the
+To reproduce the published comparison, use `18147ef` as the baseline and
+`453dc03` as the timed candidate. The follow-up hardware tests used `55550a1`.
+To check current behavior, also test `main`. Use identical options from
+[the installation guide](install.md) and record each full commit. Keep the
 existing kernel/resource setup and matcher settings for both runs.
 
 With other sensor clients and fprintd stopped, run from each built checkout:
