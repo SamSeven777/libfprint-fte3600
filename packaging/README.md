@@ -1,6 +1,88 @@
 # Distribution packages
 
+## Fedora and Debian-family binaries
+
+Use the x86-64 asset for your distribution and release from the
+[GitHub releases](https://github.com/SamSeven777/libfprint-fte3600/releases).
+The RPM and DEB use the distribution's `fprintd` and ship a private libfprint
+for that service. The system libfprint package stays installed. DKMS builds
+the ACPI module for the running kernel and future kernels with matching headers.
+
+If you previously installed from source, follow the
+[source uninstall instructions](../docs/fte3600/install.md#troubleshooting-and-removal)
+including reinstalling the distribution libfprint before installing this package.
+Keep password authentication available. Secure Boot requires a module signed
+with a key your machine trusts.
+
+On Fedora:
+
+```sh
+sudo dnf install "kernel-devel-$(uname -r)" policycoreutils ./downloaded-package.rpm
+```
+
+On Debian or Ubuntu:
+
+```sh
+sudo apt install "linux-headers-$(uname -r)" ./downloaded-package.deb
+```
+
+On Debian or Ubuntu systems using SELinux, also install `policycoreutils`.
+
+After installing, build the module and reboot to apply the spidev buffer setting:
+
+```sh
+sudo /usr/share/fte3600/scripts/setup-fte3600.sh prepare-package
+sudo reboot
+```
+
+After reboot, run `sudo /usr/share/fte3600/scripts/setup-fte3600.sh check` to
+find the SPI device. Install chip firmware if required
+([`fte3600-install-firmware`](../docs/fte3600/install.md#firmware)), then activate the
+private library and the service's device permissions:
+
+```sh
+sudo /usr/share/fte3600/scripts/setup-fte3600.sh activate-package
+fprintd-enroll
+fprintd-verify
+```
+
+To roll back, run the commands for your distribution. Deactivation removes the
+service override, device permissions, scoped SELinux policy when present, and
+DKMS registration. It preserves enrolled prints and firmware. Reboot if a module
+or its options remain loaded.
+
+```sh
+sudo /usr/share/fte3600/scripts/setup-fte3600.sh deactivate-package
+# Fedora
+sudo dnf remove libfprint-fte3600
+# Debian or Ubuntu
+sudo apt remove libfprint-fte3600
+```
+
+The [hardware reports](../README.md#hardware-reports) identify the systems and
+driver revisions tested on physical hardware. Package install tests and hardware
+verification are tracked separately in the release notes.
+
+### Building the RPM or DEB
+
+Use a build environment matching the target distribution. Install the
+[source-build dependencies](../docs/fte3600/install.md), Cairo and umockdev
+development packages, OpenSSL and Pixman development packages, and `patchelf`.
+For RPMs, also install `rpm-build`. For DEBs, install `dpkg-dev`.
+From a clean checkout run the following with the driver source revision
+recorded in the release notes:
+
+```sh
+./packaging/build-native.sh rpm "$(git rev-parse HEAD)" /path/to/output
+# Use deb instead of rpm on Debian or Ubuntu.
+```
+
 ## Arch Linux
+
+To install the release asset on x86-64, install headers matching your kernel
+and run `sudo pacman -U ./downloaded-package.pkg.tar.zst`. Then follow the
+post-reboot steps below. The Arch package replaces the distribution libfprint
+through pacman.
 
 Install `base-devel`, Git, and headers matching your kernel (`linux-headers`,
 `linux-lts-headers`, or the equivalent for your kernel). Then:

@@ -92,7 +92,7 @@ elif tool == "insmod":
 elif tool == "dkms":
     if operation == "status" and state["dkms"]:
         print("fte3600/0.2, " + config["kernel"] + ", x86_64: installed")
-    elif operation == "add":
+    elif operation in ("add", "install"):
         state["dkms"] = True
     elif operation == "remove":
         state["dkms"] = False
@@ -173,9 +173,9 @@ else:
 class Fixture:
     """Fresh scripts, fake hardware and stateful command mocks for one test."""
 
-    def __init__(self, root):
+    def __init__(self, root, packaged=False):
         self.root = root
-        self.checkout = root / "checkout"
+        self.checkout = root / ("usr/share/fte3600" if packaged else "checkout")
         self.bin = root / "bin"
         self.bin.mkdir()
         (root / "tmp").mkdir()
@@ -184,7 +184,8 @@ class Fixture:
         for name in ("setup-fte3600.sh", "fte3600-device-allow.sh"):
             text = (REPO / "scripts" / name).read_text()
             text = text.replace("/dev/null", "@FTE_TEST_NULL@")
-            for prefix in ("/etc", "/usr/src", "/usr/libexec", "/lib/modules", "/var/lib/dkms", "/sys", "/dev/"):
+            for prefix in ("/etc", "/usr/src", "/usr/libexec", "/usr/share/fte3600",
+                           "/lib/modules", "/var/lib/dkms", "/var/lib/fte3600", "/sys", "/dev/"):
                 replacement = str(root / prefix.lstrip("/"))
                 if prefix.endswith("/"):
                     replacement += "/"
@@ -430,6 +431,36 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(f.dropin.read_text(), f.expected_dropin())
         self.assertIn(["modprobe", "spidev", "bufsiz=65536"], f.commands())
         self.assertIn(["systemctl", "restart", "fprintd.service"], f.commands())
+
+    def test_package_activation_and_removal_preserve_package_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            f = Fixture(Path(directory), packaged=True)
+            f.bridge()
+            f.dkms_source.mkdir(parents=True)
+            dkms_config = f.dkms_source / "dkms.conf"
+            shutil.copyfile(REPO / "kernel/fte3600/dkms.conf", dkms_config)
+            library_config = f.checkout / "config/systemd/20-fte3600-package.conf"
+            library_config.parent.mkdir()
+            shutil.copyfile(REPO / "packaging/fprintd-library.conf", library_config)
+            marker = f.root / "var/lib/fte3600/package-activation"
+            library_dropin = f.dropin.with_name("20-fte3600-package.conf")
+
+            for action in ("prepare-package", "activate-package"):
+                result = f.run("setup-fte3600.sh", action)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(["dkms", "install", "fte3600/0.2"], f.commands())
+            self.assertTrue(marker.exists())
+            self.assertEqual(library_dropin.read_text(), library_config.read_text())
+            self.assertTrue(f.dropin.exists())
+
+            result = f.run("setup-fte3600.sh", "deactivate-package")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertFalse(library_dropin.exists())
+            self.assertFalse(f.dropin.exists())
+            self.assertFalse(f.state()["dkms"])
+            self.assertTrue(dkms_config.exists())
+            self.assertTrue(library_config.exists())
 
     def test_install_module_load_failure_is_not_success(self):
         f = self.fixture

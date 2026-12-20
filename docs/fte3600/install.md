@@ -15,7 +15,9 @@ package the library and kernel module in derivations, and configure firmware
 and fprintd permissions declaratively. The installation commands below target
 conventional distributions.
 
-For Arch and NixOS, use the [distribution configurations](../../packaging/README.md).
+For binary packages and the Arch and NixOS recipes, see
+[distribution packages](../../packaging/README.md). The instructions below
+build and install directly from a source checkout.
 
 ## Build
 

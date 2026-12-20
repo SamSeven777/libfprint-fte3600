@@ -13,6 +13,8 @@ LABEL_RULES=/etc/udev/rules.d/71-fte3600-acpi-spidev-selinux.rules
 MODPROBE_CONF=/etc/modprobe.d/fte3600-acpi-spidev.conf
 SELINUX_POLICY_NAME=fte3600-acpi-spidev
 SELINUX_CIL="$REPO_DIR/config/selinux/$SELINUX_POLICY_NAME.cil"
+PACKAGE_DROPIN=/etc/systemd/system/fprintd.service.d/20-fte3600-package.conf
+PACKAGE_MARKER=/var/lib/fte3600/package-activation
 fail() { echo "FTE3600: $*" >&2; return 1; }
 info() { echo "FTE3600: $*"; }
 check_root() { [ "$(id -u)" = 0 ] || fail 'This action requires root.'; }
@@ -147,8 +149,38 @@ cmd_install_all() {
   systemctl restart fprintd.service || { fail 'fprintd restart failed; integration incomplete.'; return 1; }
   info 'System integration completed. Test actual identity and capture separately.'
 }
+check_package() {
+  check_root
+  [ "$REPO_DIR" = /usr/share/fte3600 ] || fail 'Run the helper installed by the binary package.'
+  test -r "$REPO_DIR/config/systemd/20-fte3600-package.conf"
+  test -r "$DKMS_DEST/dkms.conf"
+}
+cmd_prepare_package() {
+  check_package
+  check_legacy
+  if [ -e "$RULES" ] || [ -e "$MODPROBE_CONF" ]; then
+    fail 'Source-installed device rules or module options remain. Follow the source rollback instructions first.'
+  fi
+  mkdir -p "${PACKAGE_MARKER%/*}"
+  touch "$PACKAGE_MARKER"
+  dkms install "fte3600/$DKMS_VERSION"
+  info 'Reboot to load the module and apply the spidev buffer setting.'
+}
+cmd_activate_package() {
+  check_package
+  test -e "$PACKAGE_MARKER" || fail 'Run prepare-package and reboot first.'
+  check_buffer
+  pair_data >/dev/null
+  cmd_install_systemd
+  cmd_install_selinux
+  install -Dm644 "$REPO_DIR/config/systemd/20-fte3600-package.conf" "$PACKAGE_DROPIN"
+  systemctl daemon-reload
+  systemctl restart fprintd.service
+  info 'Package integration activated. Test enrollment and verification separately.'
+}
 cmd_uninstall() {
   check_root
+  local packaged="${1:-no}"
   local dkms_status="" policies="" remove_policy=0 active=0 live=0 loaded
   if command -v dkms >/dev/null; then dkms_status=$(dkms status -m fte3600 -v "$DKMS_VERSION");
   elif [ -e "$DKMS_DEST" ]; then fail 'DKMS sources exist but dkms is unavailable; files retained.'; return 1; fi
@@ -187,17 +219,26 @@ cmd_uninstall() {
   # exist in policy, even if GPIO/UIO/aliases disappeared before this invocation.
   # Failure retains the policy/rules/helper for an explicit retry.
   if [ "$live" = 1 ]; then python3 "$PAIR_HELPER" --restore-labels; fi
-  rm -rf "$DKMS_DEST"
-  rm -f "/lib/modules/$(uname -r)/extra/fte3600.ko"
+  if [ "$packaged" = no ]; then
+    rm -rf "$DKMS_DEST"
+    rm -f "/lib/modules/$(uname -r)/extra/fte3600.ko"
+  fi
   depmod -a
   "$REPO_DIR/scripts/fte3600-device-allow.sh" --remove
-  rm -f "$RULES" "$LABEL_RULES" "$MODPROBE_CONF" "$INSTALLED_HELPER"
+  rm -f "$LABEL_RULES"
+  if [ "$packaged" = yes ]; then
+    rm -f "$PACKAGE_DROPIN"
+    systemctl daemon-reload
+  else
+    rm -f "$RULES" "$MODPROBE_CONF" "$INSTALLED_HELPER"
+  fi
   udevadm control --reload
   if [ "$remove_policy" = 1 ]; then
     if [ "$live" = 1 ]; then semodule -X 400 -r "$SELINUX_POLICY_NAME";
     else semodule -n -X 400 -r "$SELINUX_POLICY_NAME"; fi
   fi
   [ "$active" = 0 ] || systemctl start fprintd.service
+  if [ "$packaged" = yes ]; then rm -f "$PACKAGE_MARKER"; fi
   info 'Experimental integration removed. Global spidev was not unloaded; restore saved configuration and reboot for rollback.'
 }
 case "${1:-check}" in
@@ -206,7 +247,12 @@ case "${1:-check}" in
   install-systemd|--install-systemd) cmd_install_systemd ;;
   install-selinux|--install-selinux) cmd_install_selinux ;;
   install-all|--install-all) cmd_install_all ;;
+  prepare-package) cmd_prepare_package ;;
+  activate-package) cmd_activate_package ;;
+  deactivate-package)
+    [ "$REPO_DIR" = /usr/share/fte3600 ] || fail 'Run the helper installed by the binary package.'
+    if [ -e "$PACKAGE_MARKER" ]; then cmd_uninstall yes; fi ;;
   uninstall|--uninstall|remove|--remove) cmd_uninstall ;;
-  --help|-h) echo 'Usage: setup-fte3600.sh [check|install-kernel|install-systemd|install-selinux|install-all|uninstall]' ;;
+  --help|-h) echo 'Usage: setup-fte3600.sh [check|install-kernel|install-systemd|install-selinux|install-all|uninstall|prepare-package|activate-package|deactivate-package]' ;;
   *) fail 'Unknown command. See --help.' ;;
 esac
