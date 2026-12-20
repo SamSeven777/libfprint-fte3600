@@ -159,9 +159,9 @@ identity (enum fte3600_factory_model model, unsigned raw, unsigned chip)
 static void
 print_readiness_retries (const struct fte3600_ft93xx_startup_diagnostics *startup)
 {
-  if (startup->fdt.extra_readiness_retries || startup->image.capture_retries)
-    printf ("Extra readiness retries: finger-detection=%u image=%u\n",
-            startup->fdt.extra_readiness_retries, startup->image.capture_retries);
+  if (startup->fdt.extra_readiness_polls || startup->image.capture_retries)
+    printf ("Extra readiness work: finger-detection-polls=%u image-retries=%u\n",
+            startup->fdt.extra_readiness_polls, startup->image.capture_retries);
 }
 
 static void
@@ -190,6 +190,12 @@ diagnostic (const struct fte3600_linux_runtime_diagnostic *d)
               s->image.captures, s->image.search_failures, s->image.mode_timeouts, s->image.readiness_timeouts,
               t->exhausted_transactions, t->idle_unacknowledged, t->mode_unacknowledged,
               t->ready_unacknowledged, t->voltage_unacknowledged, t->spi_mode_unacknowledged);
+      if (s->fdt.readiness_timeouts)
+        printf ("Last finger-detection timeout: DAC=%u subtract-baseline=%u threshold-mode=%u"
+                " status=0x%04x status-or=0x%04x\n",
+                (unsigned) s->fdt.timeout_dac, (unsigned) s->fdt.timeout_subtract_baseline,
+                (unsigned) s->fdt.timeout_threshold_mode, (unsigned) s->fdt.timeout_status,
+                (unsigned) s->fdt.timeout_status_or);
       if (s->image.mode_timeouts)
         printf ("First image-mode timeout: last reply=0x%02x expected=0x58\n",
                 (unsigned) s->image.first_mode_timeout_reply);

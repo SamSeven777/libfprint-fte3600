@@ -374,11 +374,6 @@ identify_ready (struct fte3600_device_session *s)
     {
       const struct fte3600_ft93xx_preparation *p = &s->factory.word.modern.preparation;
       const struct fte3600_ft93xx_startup_diagnostics *d = &r->word.modern;
-      s->status.raw_id = p->identity.raw_id;
-      s->status.chip_id = p->identity.chip_id;
-      s->status.width = p->geometry.width;
-      s->status.height = p->geometry.height;
-      s->status.extra_rows = p->geometry.extra_rows;
       s->status.calibrated_image_dac = p->state.dac;
       if (!r->modern_ran || r->child_status || !d->completed || !d->fdt.baseline_valid ||
           d->fdt.search_failures || d->fdt.readiness_timeouts || d->image.search_failures ||
@@ -529,6 +524,12 @@ fte3600_device_start (struct fte3600_device_session *s)
   s->status.compatibility_status = s->startup_result.status;
   if (s->startup_result.modern_ran)
     {
+      const struct fte3600_ft93xx_preparation *p = &s->factory.word.modern.preparation;
+      s->status.raw_id = p->identity.raw_id;
+      s->status.chip_id = p->identity.chip_id;
+      s->status.width = p->geometry.width;
+      s->status.height = p->geometry.height;
+      s->status.extra_rows = p->geometry.extra_rows;
       s->status.modern_startup = s->startup_result.word.modern;
       s->status.modern_startup_ran = 1;
       s->status.modern_startup_status = s->startup_result.child_status;

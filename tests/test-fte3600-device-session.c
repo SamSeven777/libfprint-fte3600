@@ -373,7 +373,7 @@ static void lebook_low10_calibration(void)
 
 struct lebook_search_bus {
     unsigned dac, captures, initial_timeouts;
-    unsigned fdt_commands, fdt_timeouts, fdt_reads;
+    unsigned fdt_commands, fdt_timeouts, fdt_reads, fdt_polls, fdt_ready_after;
     uint8_t mode_reply;
 };
 static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
@@ -385,8 +385,10 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
         bus->captures++;
         bus->mode_reply = bus->captures > bus->initial_timeouts ? 0x58 : 0;
     }
-    if (length == 3 && buffer[0] == 0xc2)
+    if (length == 3 && buffer[0] == 0xc2) {
         bus->fdt_commands++;
+        bus->fdt_polls = 0;
+    }
     if (length == 5 && buffer[0] == 8 && buffer[1] == 0xf7 && buffer[2] == 0x80)
         buffer[4] = bus->mode_reply;
     if (length >= 8 && buffer[0] == 5 && buffer[2] == 0x98 && buffer[3] == 0x01)
@@ -396,8 +398,11 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
         memset(buffer + 6, 0, length - 6);
         if (readiness && bus->mode_reply == 0x58)
             buffer[7] = 0x20;
-        if (readiness && bus->fdt_commands > bus->fdt_timeouts)
-            buffer[7] |= 8;
+        if (readiness && bus->mode_reply != 0x58 && bus->fdt_commands) {
+            bus->fdt_polls++;
+            if (bus->fdt_commands > bus->fdt_timeouts && bus->fdt_polls > bus->fdt_ready_after)
+                buffer[7] |= 8;
+        }
         if (length == 16 && buffer[2] == 0x80 && buffer[3] == 0xb8)
             bus->fdt_reads++;
     }
@@ -450,7 +455,7 @@ static void lebook_search_crossing(void)
 static void lebook_readiness_recovery(void)
 {
     test_name = "LeBook probe retries before reading unacknowledged samples";
-    struct lebook_search_bus bus = { .initial_timeouts = 5, .fdt_timeouts = 10 };
+    struct lebook_search_bus bus = { .initial_timeouts = 5, .fdt_timeouts = 1, .fdt_ready_after = 8 };
     const struct fte3600_ft93xx_io io = { &bus, lebook_search_spi, lebook_wait_ms };
     struct fte3600_ft93xx_state state = {0};
     struct fte3600_ft93xx_image_controller image;
@@ -464,8 +469,8 @@ static void lebook_readiness_recovery(void)
     CHECK(fte3600_ft93xx_fdt_controller_defaults(0x9391, 0, 0, &fdt) == FTE3600_FT93XX_OK);
     CHECK(fte3600_ft93xx_fdt_run(0x9391, 0, 0, &state, &fdt, FTE3600_FT93XX_FDT_SAMPLE,
                                 0, values, 4, &io, &fdt_d) == FTE3600_FT93XX_OK);
-    CHECK(bus.fdt_commands == 11 && bus.fdt_reads == 1);
-    CHECK(fdt_d.extra_readiness_retries == 6 && !fdt_d.readiness_timeouts);
+    CHECK(bus.fdt_commands == 2 && bus.fdt_reads == 1);
+    CHECK(fdt_d.extra_readiness_polls > 0 && !fdt_d.readiness_timeouts);
     CHECK(!fdt_d.transport.ready_unacknowledged);
 
     CHECK(fte3600_ft93xx_image_controller_defaults(0x9391, 0, &image) == FTE3600_FT93XX_OK);
@@ -479,9 +484,11 @@ static void lebook_readiness_recovery(void)
 
     bus.fdt_commands = 0;
     bus.fdt_timeouts = 100;
+    state.subtract_baseline = 1;
     CHECK(fte3600_ft93xx_fdt_run(0x9391, 0, 0, &state, &fdt, FTE3600_FT93XX_FDT_SAMPLE,
                                 0, values, 4, &io, &fdt_d) == FTE3600_FT93XX_TRANSPORT_ERROR);
-    CHECK(bus.fdt_commands == 20 && bus.fdt_reads == 1 && fdt_d.readiness_timeouts == 1);
+    CHECK(bus.fdt_commands == 3 && bus.fdt_reads == 1 && fdt_d.readiness_timeouts == 1);
+    CHECK(fdt_d.timeout_subtract_baseline == 1 && fdt_d.timeout_status_or == 0);
     CHECK(fdt_d.transport.ready_unacknowledged);
     puts("PASS LeBook readiness retries require a fresh acknowledgment before each read");
 }

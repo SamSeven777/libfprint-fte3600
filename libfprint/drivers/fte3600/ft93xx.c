@@ -674,7 +674,9 @@ static int
 fdt_measure (const struct fdt_operation *op)
 {
   uint16_t word;
-  const unsigned attempts = op->state->probe_wait_ready ? 20 : 5;
+  uint16_t status_or = 0;
+  const unsigned attempts = op->state->probe_wait_ready ? 3 : 5;
+  const unsigned polls = op->state->probe_wait_ready ? 80 : 5;
 
   if (!fdt_prepare (op))
     return 0;
@@ -682,8 +684,6 @@ fdt_measure (const struct fdt_operation *op)
     ++op->diagnostics->measurements;
   for (unsigned int attempt = 0; attempt < attempts; ++attempt)
     {
-      if (attempt >= 5 && op->diagnostics != NULL)
-        ++op->diagnostics->extra_readiness_retries;
       if (!ft93xx_read_word (&op->wire, 0x1881, &word) ||
           (!(word & 2) && !ft93xx_write_word (&op->wire, 0x1881, (uint16_t) (word | 2))) ||
           !ft93xx_command (&op->wire, 0xc2))
@@ -691,10 +691,13 @@ fdt_measure (const struct fdt_operation *op)
       ft93xx_wait_ms (&op->wire, 1);
       if (!ft93xx_write_word (&op->wire, 0x1885, 1))
         return 0;
-      for (unsigned int poll = 0; poll < 5; ++poll)
+      for (unsigned int poll = 0; poll < polls; ++poll)
         {
+          if (poll >= 5 && op->diagnostics != NULL)
+            ++op->diagnostics->extra_readiness_polls;
           if (!ft93xx_read_word (&op->wire, 0x1a82, &word))
             return 0;
+          status_or |= word;
           if (word & 8)
             return ft93xx_write_word (&op->wire, 0x1a84, 8);
           ft93xx_wait_ms (&op->wire, 1);
@@ -704,6 +707,11 @@ fdt_measure (const struct fdt_operation *op)
     {
       ++op->diagnostics->readiness_timeouts;
       op->diagnostics->transport.ready_unacknowledged = 1;
+      op->diagnostics->timeout_status = word;
+      op->diagnostics->timeout_status_or = status_or;
+      op->diagnostics->timeout_dac = op->control->analog.fdt_dac;
+      op->diagnostics->timeout_subtract_baseline = op->state->subtract_baseline;
+      op->diagnostics->timeout_threshold_mode = op->control->analog.threshold_mode;
     }
   return !op->state->probe_wait_ready;
 }

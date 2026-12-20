@@ -116,7 +116,9 @@ struct fte3600_ft93xx_fdt_diagnostics
 {
   struct fte3600_ft93xx_diagnostics transport;
   uint32_t                          measurements, readiness_timeouts, search_attempts, search_failures;
-  uint32_t                          baseline_rounds, extra_readiness_retries;
+  uint32_t                          baseline_rounds, extra_readiness_polls;
+  uint16_t                          timeout_status, timeout_status_or;
+  uint8_t                           timeout_dac, timeout_subtract_baseline, timeout_threshold_mode;
   uint8_t                           baseline_valid, adjustment_fallback;
 };
 
