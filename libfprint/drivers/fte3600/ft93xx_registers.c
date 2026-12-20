@@ -43,20 +43,21 @@ checked_write (const struct ft93xx_operation *op,
 }
 
 int
-ft93xx_idle (const struct ft93xx_operation *op)
+ft93xx_idle (const struct ft93xx_operation *op, unsigned probe_wait_ready)
 {
   uint8_t value;
+  const unsigned retries = probe_wait_ready ? 32 : 5;
 
   if (!ft93xx_command (op, 0x5a))
     return 0;
   ft93xx_wait_ms (op, 1);
   if (!ft93xx_read_byte (op, 0x80, &value))
     return 0;
-  for (unsigned int i = 0; value != 0x50 && i < 5; ++i)
+  for (unsigned int i = 0; value != 0x50 && i < retries; ++i)
     {
       if (!ft93xx_command (op, 0xc0))
         return 0;
-      ft93xx_wait_ms (op, 1);
+      ft93xx_wait_ms (op, i >= 5 ? 5 : 1);
       if (!ft93xx_read_byte (op, 0x80, &value))
         return 0;
       if (value != 0x50)
@@ -64,6 +65,8 @@ ft93xx_idle (const struct ft93xx_operation *op)
     }
   if (op->diagnostics != NULL)
     op->diagnostics->idle_unacknowledged |= value != 0x50;
+  if (probe_wait_ready && value != 0x50)
+    return 0;
   return ft93xx_command (op, 0xa5);
 }
 
@@ -82,7 +85,7 @@ ft93xx_configure_image (const struct ft93xx_operation *op, const struct ft93xx_p
                                 state->sample_time);
   uint8_t prior_mode = state->mode;
 
-  if (!ft93xx_idle (op) || !checked_write (op, state, 0x1801, dac) ||
+  if (!ft93xx_idle (op, state->probe_wait_ready) || !checked_write (op, state, 0x1801, dac) ||
       !checked_write (op, state, 0x1800, p->window) ||
       !checked_write (op, state, 0x1816, p->extension) ||
       !checked_write (op, state, 0x1807, timing) ||
@@ -202,7 +205,7 @@ ft93xx_configure_fdt (const struct ft93xx_operation *operation,
   uint16_t dac = (uint16_t) (0x3000u | ((unsigned int) state->dac_polarity << 14) |
                              (gain << 8) | fdt->fdt_dac);
 
-  if (!ft93xx_idle (&op) || !checked_write (&op, state, 0x1801, dac))
+  if (!ft93xx_idle (&op, state->probe_wait_ready) || !checked_write (&op, state, 0x1801, dac))
     return 0;
   if (fdt->threshold_cached != fdt->threshold_mode)
     {

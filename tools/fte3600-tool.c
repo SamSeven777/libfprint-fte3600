@@ -157,6 +157,14 @@ identity (enum fte3600_factory_model model, unsigned raw, unsigned chip)
 }
 
 static void
+print_readiness_retries (const struct fte3600_ft93xx_startup_diagnostics *startup)
+{
+  if (startup->fdt.extra_readiness_retries || startup->image.capture_retries)
+    printf ("Extra readiness retries: finger-detection=%u image=%u\n",
+            startup->fdt.extra_readiness_retries, startup->image.capture_retries);
+}
+
+static void
 diagnostic (const struct fte3600_linux_runtime_diagnostic *d)
 {
   printf ("Runtime: %s\nDevice: %s\nSystem errno: %d\n",
@@ -190,6 +198,7 @@ diagnostic (const struct fte3600_linux_runtime_diagnostic *d)
                 (unsigned) s->image.first_readiness_timeout_reply);
       if (s->image.low10_format_mismatch)
         puts ("Low-10-bit trial received a pixel word with bit 10 or 11 set.");
+      print_readiness_retries (s);
     }
   if (d->firmware_file[0])
     printf ("Firmware file: %s\n", d->firmware_file);
@@ -270,6 +279,8 @@ probe_main (int argc, char **argv)
               status.width, status.height, status.extra_rows,
               status.startup_complete, status.calibration_complete);
       puts ("Startup: OK (enrollment and verification have not been tested)");
+      if (status.modern_startup_ran)
+        print_readiness_retries (&status.modern_startup);
       if (trace && status.modern_startup_ran)
         print_calibration_trace (&status.modern_startup.image);
     }

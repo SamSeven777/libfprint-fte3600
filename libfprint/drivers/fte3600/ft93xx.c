@@ -302,7 +302,7 @@ probe_inner (const struct ft93xx_operation  *op,
             }
           return 1;
         }
-      if (!ft93xx_idle (op))
+      if (!ft93xx_idle (op, 0))
         return 0;
       identity->chip_id = 0;
     }
@@ -513,11 +513,13 @@ prepare_startup (
   uint8_t version_byte;
   uint16_t word;
 
-  if (!ft93xx_idle (&op) || !probe_inner (&op, &output->identity))
+  unsigned probe_wait_ready = device != NULL && device->image.probe_ft9769_low10;
+  if (!ft93xx_idle (&op, probe_wait_ready) || !probe_inner (&op, &output->identity))
     return error;
   uint16_t chip = output->identity.chip_id, raw = output->identity.raw_id;
   if (ft93xx_lookup_profile (chip) == NULL)
     return FTE3600_FT93XX_UNSUPPORTED_DEVICE;
+  output->state.probe_wait_ready = probe_wait_ready && chip == 0x9391 && raw == 0x9391;
   if (!ft93xx_spi_mode (&op) || !select_foundry (&op, chip, raw, &output->foundry) ||
       !efuse_byte (&op, chip, output->foundry, 0x13, &version_byte))
     return error;
@@ -672,13 +674,16 @@ static int
 fdt_measure (const struct fdt_operation *op)
 {
   uint16_t word;
+  const unsigned attempts = op->state->probe_wait_ready ? 20 : 5;
 
   if (!fdt_prepare (op))
     return 0;
   if (op->diagnostics != NULL)
     ++op->diagnostics->measurements;
-  for (unsigned int attempt = 0; attempt < 5; ++attempt)
+  for (unsigned int attempt = 0; attempt < attempts; ++attempt)
     {
+      if (attempt >= 5 && op->diagnostics != NULL)
+        ++op->diagnostics->extra_readiness_retries;
       if (!ft93xx_read_word (&op->wire, 0x1881, &word) ||
           (!(word & 2) && !ft93xx_write_word (&op->wire, 0x1881, (uint16_t) (word | 2))) ||
           !ft93xx_command (&op->wire, 0xc2))
@@ -700,7 +705,7 @@ fdt_measure (const struct fdt_operation *op)
       ++op->diagnostics->readiness_timeouts;
       op->diagnostics->transport.ready_unacknowledged = 1;
     }
-  return 1;
+  return !op->state->probe_wait_ready;
 }
 
 static int
@@ -1092,7 +1097,8 @@ navigation_prepare (const struct navigation_operation *op, int configure_image)
 {
   uint8_t previous_idle_timeout = op->diagnostics == NULL ? 0 :
                                   op->diagnostics->transport.idle_unacknowledged;
-  int result = configure_image ? ft93xx_configure_image (&op->wire, op->profile, op->state, 0xa4) : ft93xx_idle (&op->wire);
+  int result = configure_image ? ft93xx_configure_image (&op->wire, op->profile, op->state, 0xa4) :
+                                 ft93xx_idle (&op->wire, op->state->probe_wait_ready);
 
   if (op->diagnostics != NULL)
     op->diagnostics->transport.idle_unacknowledged |= previous_idle_timeout;
@@ -1119,6 +1125,38 @@ summarize_fifo_words (const uint8_t *payload, size_t samples,
       result.words_with_bits_0_1 += (word & 0x0003) != 0;
     }
   *summary = result;
+}
+
+static int
+navigation_wait_image (const struct navigation_operation *op, uint8_t *mode, uint16_t *ready)
+{
+  *ready = 0;
+  if (!navigation_prepare (op, 1) || !ft93xx_command (&op->wire, 0xc8))
+    return 0;
+  ft93xx_wait_ms (&op->wire, 1);
+  const unsigned mode_polls = op->state->probe_wait_ready ? 15 : 10;
+  for (unsigned int attempt = 0; attempt < mode_polls; ++attempt)
+    {
+      if (!ft93xx_read_byte (&op->wire, 0x80, mode))
+        return 0;
+      if (*mode == 0x58)
+        break;
+      if (op->state->probe_wait_ready && attempt >= 9)
+        ft93xx_wait_ms (&op->wire, 1);
+    }
+  if (op->state->probe_wait_ready && *mode != 0x58)
+    return 1;
+  if (!ft93xx_write_word (&op->wire, 0x1800, (uint16_t) (op->profile->window | 1)))
+    return 0;
+  for (unsigned int poll = 0; poll < 5; ++poll)
+    {
+      if (!ft93xx_read_word (&op->wire, 0x1a82, ready))
+        return 0;
+      if (*ready & 0x20)
+        return ft93xx_write_word (&op->wire, 0x1a84, *ready);
+      ft93xx_wait_ms (&op->wire, 1);
+    }
+  return 1;
 }
 
 static int
@@ -1153,15 +1191,15 @@ navigation_capture (const struct navigation_operation *op,
       if (!ft93xx_write_byte (&op->wire, 0x9a, 0))
         return 0;
     }
-  if (!navigation_prepare (op, 1) || !ft93xx_command (&op->wire, 0xc8))
-    return 0;
-  ft93xx_wait_ms (&op->wire, 1);
-  for (unsigned int attempt = 0; attempt < 10; ++attempt)
+  for (unsigned int attempt = 0; ; ++attempt)
     {
-      if (!ft93xx_read_byte (&op->wire, 0x80, &byte))
+      if (!navigation_wait_image (op, &byte, &word))
         return 0;
-      if (byte == 0x58)
+      if (!op->state->probe_wait_ready || (byte == 0x58 && (word & 0x20)) || attempt == 31)
         break;
+      if (op->diagnostics != NULL)
+        ++op->diagnostics->capture_retries;
+      ft93xx_wait_ms (&op->wire, 10);
     }
   if (byte != 0x58 && op->diagnostics != NULL)
     {
@@ -1170,21 +1208,8 @@ navigation_capture (const struct navigation_operation *op,
       ++op->diagnostics->mode_timeouts;
       op->diagnostics->transport.mode_unacknowledged = 1;
     }
-  if (!ft93xx_write_word (&op->wire, 0x1800, (uint16_t) (op->profile->window | 1)))
-    return 0;
-  for (unsigned int poll = 0; poll < 5; ++poll)
-    {
-      if (!ft93xx_read_word (&op->wire, 0x1a82, &word))
-        return 0;
-      if (word & 0x20)
-        {
-          if (!ft93xx_write_word (&op->wire, 0x1a84, word))
-            return 0;
-          break;
-        }
-      ft93xx_wait_ms (&op->wire, 1);
-    }
-  if (!(word & 0x20) && op->diagnostics != NULL)
+  if (!(word & 0x20) && op->diagnostics != NULL &&
+      (!op->state->probe_wait_ready || byte == 0x58))
     {
       if (op->diagnostics->readiness_timeouts == 0)
         op->diagnostics->first_readiness_timeout_reply = word;
@@ -1198,6 +1223,8 @@ navigation_capture (const struct navigation_operation *op,
     }
   if (acknowledged != NULL)
     *acknowledged = byte == 0x58 && (word & 0x20) != 0;
+  if (op->state->probe_wait_ready && (byte != 0x58 || !(word & 0x20)))
+    return 0;
   if (!ft93xx_read_fifo (&op->wire, (uint8_t *) op->pixels, 2 * op->samples))
     return 0;
   if (summary != NULL)

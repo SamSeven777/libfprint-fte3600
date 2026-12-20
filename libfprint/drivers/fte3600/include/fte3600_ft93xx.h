@@ -39,6 +39,7 @@ struct fte3600_ft93xx_state
   uint16_t integration;
   uint8_t  sample_time, sample_mode, subtract_baseline;
   uint8_t  mode, configured, check_registers;
+  uint8_t  probe_wait_ready;
 };
 
 struct fte3600_ft93xx_io
@@ -115,7 +116,7 @@ struct fte3600_ft93xx_fdt_diagnostics
 {
   struct fte3600_ft93xx_diagnostics transport;
   uint32_t                          measurements, readiness_timeouts, search_attempts, search_failures;
-  uint32_t                          baseline_rounds;
+  uint32_t                          baseline_rounds, extra_readiness_retries;
   uint8_t                           baseline_valid, adjustment_fallback;
 };
 
@@ -204,6 +205,7 @@ struct fte3600_ft93xx_image_diagnostics
   uint8_t                           last_mode_reply;
   uint8_t                           low10_format_mismatch;
   uint16_t                          trace_count;
+  uint32_t                          capture_retries;
   struct fte3600_ft93xx_image_trace_entry trace[FTE3600_FT93XX_IMAGE_TRACE_CAPACITY];
 };
 

@@ -11,7 +11,7 @@ struct ft93xx_profile
 };
 
 FT93XX_INTERNAL const struct ft93xx_profile *ft93xx_lookup_profile (uint16_t id);
-FT93XX_INTERNAL int ft93xx_idle (const struct ft93xx_operation *op);
+FT93XX_INTERNAL int ft93xx_idle (const struct ft93xx_operation *op, unsigned probe_wait_ready);
 FT93XX_INTERNAL int ft93xx_spi_mode (const struct ft93xx_operation *op);
 FT93XX_INTERNAL int ft93xx_configure_image (const struct ft93xx_operation *op,
                                             const struct ft93xx_profile   *profile,

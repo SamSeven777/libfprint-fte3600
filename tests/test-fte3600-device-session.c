@@ -373,6 +373,7 @@ static void lebook_low10_calibration(void)
 
 struct lebook_search_bus {
     unsigned dac, captures, initial_timeouts;
+    unsigned fdt_commands, fdt_timeouts, fdt_reads;
     uint8_t mode_reply;
 };
 static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
@@ -384,6 +385,8 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
         bus->captures++;
         bus->mode_reply = bus->captures > bus->initial_timeouts ? 0x58 : 0;
     }
+    if (length == 3 && buffer[0] == 0xc2)
+        bus->fdt_commands++;
     if (length == 5 && buffer[0] == 8 && buffer[1] == 0xf7 && buffer[2] == 0x80)
         buffer[4] = bus->mode_reply;
     if (length >= 8 && buffer[0] == 5 && buffer[2] == 0x98 && buffer[3] == 0x01)
@@ -393,6 +396,10 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
         memset(buffer + 6, 0, length - 6);
         if (readiness && bus->mode_reply == 0x58)
             buffer[7] = 0x20;
+        if (readiness && bus->fdt_commands > bus->fdt_timeouts)
+            buffer[7] |= 8;
+        if (length == 16 && buffer[2] == 0x80 && buffer[3] == 0xb8)
+            bus->fdt_reads++;
     }
     if (length >= 8 && buffer[0] == 6 && buffer[1] == 0xf9) {
         /* Approximate the two sides of the measured LeBook crossing.
@@ -438,6 +445,45 @@ static void lebook_search_crossing(void)
     CHECK((first->readiness_reply & 0x20) && (second->readiness_reply & 0x20));
     CHECK(state.dac == 190);
     puts("PASS LeBook image search confirms both sides of the measured crossing");
+}
+
+static void lebook_readiness_recovery(void)
+{
+    test_name = "LeBook probe retries before reading unacknowledged samples";
+    struct lebook_search_bus bus = { .initial_timeouts = 5, .fdt_timeouts = 10 };
+    const struct fte3600_ft93xx_io io = { &bus, lebook_search_spi, lebook_wait_ms };
+    struct fte3600_ft93xx_state state = {0};
+    struct fte3600_ft93xx_image_controller image;
+    struct fte3600_ft93xx_image_result result;
+    struct fte3600_ft93xx_image_diagnostics image_d;
+    struct fte3600_ft93xx_fdt_controller fdt;
+    struct fte3600_ft93xx_fdt_diagnostics fdt_d;
+    uint16_t pixels[FTE3600_FT93XX_STARTUP_SAMPLES], values[4];
+    CHECK(fte3600_ft93xx_configuration(0x9391, 0, &state) == FTE3600_FT93XX_OK);
+    state.probe_wait_ready = 1;
+    CHECK(fte3600_ft93xx_fdt_controller_defaults(0x9391, 0, 0, &fdt) == FTE3600_FT93XX_OK);
+    CHECK(fte3600_ft93xx_fdt_run(0x9391, 0, 0, &state, &fdt, FTE3600_FT93XX_FDT_SAMPLE,
+                                0, values, 4, &io, &fdt_d) == FTE3600_FT93XX_OK);
+    CHECK(bus.fdt_commands == 11 && bus.fdt_reads == 1);
+    CHECK(fdt_d.extra_readiness_retries == 6 && !fdt_d.readiness_timeouts);
+    CHECK(!fdt_d.transport.ready_unacknowledged);
+
+    CHECK(fte3600_ft93xx_image_controller_defaults(0x9391, 0, &image) == FTE3600_FT93XX_OK);
+    image.probe_ft9769_low10 = 1;
+    CHECK(fte3600_ft93xx_image_cal_run(0x9391, 0x9391, &state, &image, FTE3600_FT93XX_IMAGE_SEARCH,
+                                     1, pixels, FTE3600_FT93XX_STARTUP_SAMPLES, &result, &io,
+                                     &image_d) == FTE3600_FT93XX_OK);
+    CHECK(image_d.capture_retries == 5 && !image_d.mode_timeouts && !image_d.readiness_timeouts);
+    CHECK(image_d.trace[0].mode_reply == 0x58 && (image_d.trace[0].readiness_reply & 0x20));
+    CHECK(state.dac == 190);
+
+    bus.fdt_commands = 0;
+    bus.fdt_timeouts = 100;
+    CHECK(fte3600_ft93xx_fdt_run(0x9391, 0, 0, &state, &fdt, FTE3600_FT93XX_FDT_SAMPLE,
+                                0, values, 4, &io, &fdt_d) == FTE3600_FT93XX_TRANSPORT_ERROR);
+    CHECK(bus.fdt_commands == 20 && bus.fdt_reads == 1 && fdt_d.readiness_timeouts == 1);
+    CHECK(fdt_d.transport.ready_unacknowledged);
+    puts("PASS LeBook readiness retries require a fresh acknowledgment before each read");
 }
 static void incomplete_calibration(void)
 {
@@ -621,5 +667,6 @@ int main(void)
     }
     lebook_low10_calibration();
     lebook_search_crossing();
+    lebook_readiness_recovery();
     running_application_open();raw_array_edges();raw_reference_contamination();missing_firmware();incomplete_calibration();refuse_guessed_firmware();legacy_terminal_recovery_errors();puts("PASS missing/mismatched firmware; real start→arm→capture, baseline reuse, geometry, cancel, failure and recovery");return 0;
 }
