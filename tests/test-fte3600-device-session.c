@@ -375,6 +375,8 @@ struct lebook_search_bus {
     unsigned dac, captures, initial_timeouts;
     unsigned fdt_commands, fdt_timeouts, fdt_reads, fdt_polls, fdt_ready_after;
     uint8_t mode_reply;
+    int oem_fdt;
+    uint16_t dac_word, threshold_word, subtraction_word, window_word;
 };
 static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
 {
@@ -391,8 +393,15 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
     }
     if (length == 5 && buffer[0] == 8 && buffer[1] == 0xf7 && buffer[2] == 0x80)
         buffer[4] = bus->mode_reply;
-    if (length >= 8 && buffer[0] == 5 && buffer[2] == 0x98 && buffer[3] == 0x01)
-        bus->dac = buffer[7];
+    if (length >= 8 && buffer[0] == 5 && buffer[2] == 0x98) {
+        uint16_t word = (uint16_t) ((uint16_t) buffer[6] << 8 | buffer[7]);
+        switch (buffer[3]) {
+        case 0x00: bus->window_word = word; break;
+        case 0x01: bus->dac_word = word; bus->dac = buffer[7]; break;
+        case 0x0c: bus->threshold_word = word; break;
+        case 0x12: bus->subtraction_word = word; break;
+        }
+    }
     if (length >= 10 && buffer[0] == 4 && buffer[1] == 0xfb) {
         int readiness = buffer[2] == 0x9a && buffer[3] == 0x82;
         memset(buffer + 6, 0, length - 6);
@@ -403,8 +412,21 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
             if (bus->fdt_commands > bus->fdt_timeouts && bus->fdt_polls > bus->fdt_ready_after)
                 buffer[7] |= 8;
         }
-        if (length == 16 && buffer[2] == 0x80 && buffer[3] == 0xb8)
+        if (bus->oem_fdt && buffer[2] == 0x98 && buffer[3] == 0x12) {
+            buffer[6] = (uint8_t) (bus->subtraction_word >> 8);
+            buffer[7] = (uint8_t) bus->subtraction_word;
+        }
+        if (length == 16 && buffer[2] == 0x80 && buffer[3] == 0xb8) {
             bus->fdt_reads++;
+            if (bus->oem_fdt) {
+                unsigned reading = bus->threshold_word ? 530 : 200 + 3 * bus->dac;
+                for (unsigned channel = 0; channel < 4; ++channel) {
+                    unsigned value = reading + channel;
+                    buffer[6 + 2 * channel] = (uint8_t) (value >> 8);
+                    buffer[7 + 2 * channel] = (uint8_t) value;
+                }
+            }
+        }
     }
     if (length >= 8 && buffer[0] == 6 && buffer[1] == 0xf9) {
         /* Approximate the two sides of the measured LeBook crossing.
@@ -423,6 +445,31 @@ static void lebook_wait_ms(void *context, uint32_t milliseconds)
     (void) context;
     (void) milliseconds;
 }
+static void fte6600_oem_fdt_calibration(void)
+{
+    test_name = "OEM FTE6600 FDT baseline and no-ready failure";
+    struct lebook_search_bus bus = {.oem_fdt = 1, .subtraction_word = 0x4493};
+    const struct fte3600_ft93xx_io io = {&bus, lebook_search_spi, lebook_wait_ms};
+    struct fte3600_ft93xx_state state = {0};
+    struct fte3600_ft93xx_fdt_controller control;
+    struct fte3600_ft93xx_fdt_diagnostics d;
+    CHECK(fte3600_ft93xx_configuration(0x9391, 0, &state) == FTE3600_FT93XX_OK);
+    state.fte6600_oem_fdt = 1;
+    CHECK(fte3600_ft93xx_fdt_controller_defaults(0x9391, 0, 0, &control) == FTE3600_FT93XX_OK);
+    CHECK(fte3600_ft93xx_fdt_run(0x9391, 0, 0, &state, &control, FTE3600_FT93XX_FDT_BASELINE,
+                                10, NULL, 0, &io, &d) == FTE3600_FT93XX_OK);
+    CHECK(d.baseline_valid && d.search_attempts == 1 && control.analog.fdt_dac == 104);
+    CHECK(bus.dac_word == 0xc668 && bus.threshold_word == 0x0600 && bus.subtraction_word == 0x0493);
+    CHECK(bus.window_word == 2 && bus.fdt_reads == bus.fdt_commands && bus.fdt_reads > 3);
+    for (unsigned channel = 0; channel < 4; ++channel)
+        CHECK(control.base_down[channel] == 500 + channel && control.base_up[channel] == control.base_down[channel]);
+
+    bus = (struct lebook_search_bus) {.oem_fdt = 1, .fdt_timeouts = 1};
+    CHECK(fte3600_ft93xx_fdt_run(0x9391, 0, 0, &state, &control, FTE3600_FT93XX_FDT_BASELINE,
+                                10, NULL, 0, &io, &d) == FTE3600_FT93XX_TRANSPORT_ERROR);
+    CHECK(d.readiness_timeouts == 1 && bus.fdt_commands == 1 && bus.fdt_polls == 5 && bus.fdt_reads == 0);
+}
+
 static void lebook_search_crossing(void)
 {
     test_name = "LeBook image search retains bounds across DAC jumps";
@@ -560,6 +607,43 @@ static void legacy_terminal_recovery_errors(void)
     }
     puts("PASS terminal legacy SPI/GPIO absence stops recovery; ordinary errors retain five attempts");
 }
+static void fte6600_image_layout(void)
+{
+    test_name = "FTE6600 OEM full-frame sample layout";
+    const struct fixture *f = NULL;
+    for (size_t i = 0; i < sizeof(fixtures) / sizeof(fixtures[0]); ++i) {
+        if (fixtures[i].chip == 0x9391 && fixtures[i].raw == 0x9391) {
+            f = &fixtures[i];
+            break;
+        }
+    }
+    CHECK(f);
+    struct bus *b = calloc(1, sizeof(*b));
+    CHECK(b);
+    b->fixture = f;
+    struct fte3600_ft93xx_io io = {b, spi, ms};
+    struct fte3600_ft93xx_geometry geometry = {f->width, f->height, f->extra};
+    struct fte3600_ft93xx_state state;
+    size_t size;
+    CHECK(fte3600_ft93xx_payload_size(&geometry, 1, &size) == FTE3600_FT93XX_OK);
+    uint8_t *pixels = malloc(size);
+    CHECK(pixels);
+    /* Exercise the existing capture transport after the startup fixture. */
+    b->next = f->count;
+    b->mode = 0x50;
+    CHECK(fte3600_ft93xx_raw_image_state(f->raw, &state) == FTE3600_FT93XX_OK);
+    struct fte3600_ft93xx_diagnostics d;
+    CHECK(fte3600_ft93xx_capture_retained(f->chip, f->raw, &geometry, &state, 1, pixels, size, &io, &d) == FTE3600_FT93XX_OK);
+    uint16_t legacy_pixel;
+    memcpy(&legacy_pixel, pixels + 2, sizeof(legacy_pixel));
+    CHECK(fte3600_ft93xx_raw_image_state(f->raw, &state) == FTE3600_FT93XX_OK);
+    CHECK(fte3600_ft93xx_capture_fte6600(&geometry, &state, pixels, size, &io, &d) == FTE3600_FT93XX_OK);
+    uint16_t oem_pixel;
+    memcpy(&oem_pixel, pixels + 2, sizeof(oem_pixel));
+    CHECK(oem_pixel == sample(b, 1) && (legacy_pixel & 3) == 0 && oem_pixel > legacy_pixel);
+    free(pixels);
+    free(b);
+}
 static void raw_array_edges(void)
 {
     test_name="raw-array held contact, lift, partial contact and stale interrupt";
@@ -567,6 +651,7 @@ static void raw_array_edges(void)
         const struct fixture *f=&fixtures[i];if(!raw_array(f))continue;
         struct bus *b=calloc(1,sizeof(*b));CHECK(b);b->fixture=f;b->mode=0x50;
         struct fte3600_device_config c=config(b,1);struct fte3600_device_session *s=NULL;
+        c.fte6600_image_low12 = f->chip == 0x9391 && f->raw == 0x9391;
         success(fte3600_device_create(&c,&s),s);success(fte3600_device_start(s),s);
         success(fte3600_device_arm(s),s);
         int pending=0,released=1;
@@ -672,6 +757,8 @@ int main(void)
     for(size_t i=0;i<sizeof(fixtures)/sizeof(fixtures[0]);++i) {
         if(!fixtures[i].unconfirmed_stop && fixtures[i].model!=FTE3600_MODEL_FW9369)scenario(&fixtures[i]);
     }
+    fte6600_image_layout();
+    fte6600_oem_fdt_calibration();
     lebook_low10_calibration();
     lebook_search_crossing();
     lebook_readiness_recovery();

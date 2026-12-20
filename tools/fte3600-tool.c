@@ -260,11 +260,14 @@ probe_main (int argc, char **argv)
     }
   config.spidev_path = argv[1];
   config.firmware_dir = argc == 3 ? argv[2] : NULL;
+  config.fte6600_oem_fdt = g_strcmp0 (g_getenv ("FTE6600_OEM_FDT"), "1") == 0;
   config.probe_ft9769_low10 = g_strcmp0 (g_getenv ("FTE3600_LEBOOK_LOW10"), "1") == 0;
   gboolean trace = g_strcmp0 (g_getenv ("FTE3600_CALIBRATION_TRACE"), "1") == 0;
   printf ("SPI device: %s\nFirmware directory: %s\n",
           config.spidev_path, config.firmware_dir ? config.firmware_dir : FTE3600_FIRMWARE_DIR);
   puts ("Running driver startup; keep the sensor untouched.");
+  if (config.fte6600_oem_fdt)
+    puts ("Experimental FTE6600 calibration: OEM-derived finger detection for chip 0x9391.");
   if (config.probe_ft9769_low10)
     puts ("Experimental LeBook II calibration: decode right-aligned 10-bit FT9769 samples.");
   fflush (stdout);

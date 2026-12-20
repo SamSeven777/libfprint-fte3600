@@ -57,6 +57,8 @@ struct fte3600_device_config
   /* A Linux owner matched its prior FW9369 identity hint to this board and
    * generation. Reset, live ID checks and fresh calibration remain required. */
   unsigned prefer_fw9369;
+  /* The Linux owner has verified the ACPI binding and enabled the OEM image decoder. */
+  unsigned fte6600_image_low12;
 };
 enum fte3600_device_error {
   FTE3600_DEVICE_OK,

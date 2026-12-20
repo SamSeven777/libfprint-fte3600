@@ -344,13 +344,16 @@ fte3600_linux_runtime_open (
   diagnostic_clear (d);
   if(out)
     *out = NULL;
-  if(!out || !c || c->fast_open > 1 || c->probe_ft9769_low10 > 1)
+  if(!out || !c || c->fast_open > 1 || c->probe_ft9769_low10 > 1 ||
+     c->fte6600_image_low12 > 1 || c->fte6600_oem_fdt > 1)
     return result (d, FTE3600_RUNTIME_INVALID_ARGUMENT, EINVAL, FTE3600_DEVICE_OK);
   if(cancel && g_cancellable_is_cancelled (cancel))
     return result (d, FTE3600_RUNTIME_CANCELLED, ECANCELED, FTE3600_DEVICE_CANCELLED);
   rc = fte3600_linux_runtime_discover (c, &pair, d);
   if(rc)
     return rc;
+  if((c->probe_ft9769_low10 || c->fte6600_oem_fdt) && !pair.board.fte6600)
+    return result (d, FTE3600_RUNTIME_INVALID_ARGUMENT, EINVAL, FTE3600_DEVICE_UNSUPPORTED);
   r = calloc (1, sizeof (*r));
   if(!r)
     return result (d, FTE3600_RUNTIME_NO_MEMORY, ENOMEM, FTE3600_DEVICE_NO_MEMORY);
@@ -381,8 +384,15 @@ fte3600_linux_runtime_open (
       rc = result (d, FTE3600_RUNTIME_IO, EIO, FTE3600_DEVICE_PLATFORM_ERROR);
       goto fail;
     }
+  if((c->probe_ft9769_low10 || c->fte6600_oem_fdt) && !pair.board.fte6600)
+    {
+      rc = result (d, FTE3600_RUNTIME_INVALID_ARGUMENT, EINVAL, FTE3600_DEVICE_UNSUPPORTED);
+      goto fail;
+    }
   r->device.io = *fte3600_linux_board_callbacks (r->board);
+  r->device.fte6600_image_low12 = pair.board.fte6600 && c->fte6600_image_low12;
   r->device.startup.probe_ft9769_low10 = c->probe_ft9769_low10;
+  r->device.startup.fte6600_oem_fdt = c->fte6600_oem_fdt;
   r->device.prefer_running_application = c->fast_open;
   if(c->fast_open && previous.valid == 1 && previous.cs_high <= 1 &&
      previous.generation == pair.board.generation && previous.acpi_mode == pair.board.acpi_mode &&

@@ -63,6 +63,47 @@ Exit codes: `0` for success, `1` for runtime/status/cleanup failure, and `2` for
 invalid arguments or a missing executable. `bench` also accepts
 `--cancel-open-ms=1..1000` for cancellation testing.
 
+## FTE6600 initialization trial
+
+The probe can use an independent startup FDT calibration for a verified
+`ACPI\FTE6600` pair with raw and effective chip ID `0x9391`. Stop `fprintd`,
+leave the sensor untouched, and substitute the SPI node printed by `check`:
+
+```sh
+sudo env FTE6600_OEM_FDT=1 FTE3600_CALIBRATION_TRACE=1 \
+  ./scripts/fte3600-tool.sh probe /dev/spidev2.0
+```
+
+On the KUU LeBook II in [#18](https://github.com/SamSeven777/libfprint-fte3600/issues/18),
+also set `FTE3600_LEBOOK_LOW10=1` to use its measured startup image layout.
+On OneMix 4, start without the LeBook option so the raw image trace can
+establish that machine's layout in the same capture mode. Compare only frames
+with the mode and readiness acknowledgements present. Restore `fprintd` after
+the probe. The probe reports
+FDT measurements and timeouts first, then prints the image trace if startup
+reaches image calibration.
+
+This trial is based on OneMix 4 OEM 2.0.4.70 and LeBook II OEM 2.0.4.72.
+In the KUU DLL, manual FDT mode setup is at RVA `0xd0d0`, the trigger at
+`0xcfe4`, and baseline calibration at `0xc308`. The trial uses their FDT
+register fields, manual and automatic trigger ordering, DAC target of 512,
+and per-channel baseline margin of 30. It uses a bounded Linux search in place
+of the two OEM search heuristics. It requires the FDT-ready bit before using
+any sample. The image stage still runs the existing Linux navigation
+calibration. The OEM DLL instead uses a full-frame image search at
+`0xdf44`, with a fallback at `0xe504`. These image routines are outside
+this FDT trial.
+
+## FTE6600 full-image trial
+
+For a OneMix 4 comparison, set `FTE6600_IMAGE_LOW12=1` in the environment
+of the running `fprintd` service. The trial requires a verified
+`ACPI\FTE6600` binding and raw and effective chip ID `0x9391`. It retains
+bits 0–11 of each full-image word, as in the OEM Windows decoder, while
+using the PR #11 acquisition sequence. Unset the variable to compare with
+the default decoder. This trial does not apply to startup calibration.
+The LeBook II low-10-bit startup probe also requires an `FTE6600` binding.
+
 ## Development
 
 `tools/fte3600-tool.c` implements both compiled commands in

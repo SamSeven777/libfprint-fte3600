@@ -24,10 +24,10 @@ struct fte3600_linux_board_info
 {
   uint64_t generation;
   uint32_t acpi_mode, acpi_speed_hz, spi_bufsiz;
-  unsigned cs_control, irq_active_low;
+  unsigned cs_control, irq_active_low, fte6600;
 };
 /* Validate only: reads sysfs metadata and stats nodes; NEVER opens a device.
-* Requires exact FTE3600 firmware identity, ancestry and character identities.
+* Requires an exact FTE3600 or FTE6600 firmware identity, ancestry and character identities.
 * Synthetic roots retain the same validation; regular files never qualify. */
 int fte3600_linux_board_validate (const struct fte3600_linux_board_config *,
                                   struct fte3600_linux_board_info *);

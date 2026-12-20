@@ -292,8 +292,11 @@ inspect (const struct fte3600_linux_board_config *c, struct identity *id,
       resolve (&walk, id->physical, id->classes[0], "device", id->sys) ||
       driver (&walk, id->physical, id->sys, "spidev") ||
       resolve (&walk, p, id->physical, "firmware_node", id->sys) ||
-      (exact (p, "hid", "FTE3600") && exact (p, "hid", "FTE6600")))
+      read_text (p, "hid", text, sizeof (text)))
     return -1;
+  id->info.fte6600 = strcmp (text, "FTE6600") == 0;
+  if (!id->info.fte6600 && strcmp (text, "FTE3600"))
+    return bad (EPROTO);
   snprintf (rel, sizeof (rel), "bus/gpio/devices/%s", c->gpio);
   if (resolve (&walk, id->classes[1], id->sys, rel, id->sys) ||
       parent (id->glue, id->classes[1]) || parent (p, id->glue) ||

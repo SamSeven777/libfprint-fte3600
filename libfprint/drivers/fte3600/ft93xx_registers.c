@@ -192,6 +192,58 @@ analog_channels (const struct ft93xx_operation *op, uint16_t chip,
   return 1;
 }
 
+/* FTE6600 OEM manual FDT setup (KUU 2.0.4.72 RVA 0xd0d0).
+ * Shared framing, checked writes and idle handling remain in FT93xx. */
+static int
+configure_fte6600_fdt (const struct ft93xx_operation *op,
+                       struct fte3600_ft93xx_state *state,
+                       struct fte3600_ft93xx_fdt_state *fdt)
+{
+  if (!ft93xx_idle (op, 1) ||
+      !masked_write (op, state, 0x1801, 0x3000, (uint16_t) (0xc600 | fdt->fdt_dac)))
+    return 0;
+  if (fdt->threshold_cached != fdt->threshold_mode || state->mode != 0xa1)
+    {
+      if (!checked_write (op, state, 0x180c, fdt->threshold_mode ? 0 : 0x0600))
+        return 0;
+      fdt->threshold_cached = fdt->threshold_mode;
+    }
+  if (!masked_write (op, state, 0x1812, 0xbfff, 0) ||
+      !masked_write (op, state, 0x1815, 0xfffe, 1) ||
+      !masked_write (op, state, 0x1810, 0xfc7f, 0) ||
+      !masked_write (op, state, 0x1806, 0xc07f, 0x0980) ||
+      !masked_write (op, state, 0x180a, 0xc000, 0x0987) ||
+      !masked_write (op, state, 0x180b, 0xc000, 0x0491))
+    return 0;
+  if (state->mode == 0xa1 && fdt->fdt_configured)
+    return 1;
+
+  /* Manual scan at 60 Hz and the OEM FDT window. */
+  if (!checked_write (op, state, 0x1881, 0x0f0c) ||
+      !checked_write (op, state, 0x1800, 2) ||
+      !checked_write (op, state, 0x1816, 0) ||
+      !checked_write (op, state, 0x1804, 0x27c8) ||
+      !checked_write (op, state, 0x1807, 0x1671) ||
+      !checked_write (op, state, 0x1808, 0x0801) ||
+      !checked_write (op, state, 0x1887, 5) ||
+      !checked_write (op, state, 0x1805, 0) ||
+      !masked_write (op, state, 0x1888, 0xfc03, 0) ||
+      !ft93xx_write_byte (op, 0x9a, 0x5a))
+    return 0;
+  int channels_configured = masked_write (op, state, 0xc0, 0xe000, 0x0a50) &&
+                            masked_write (op, state, 0xc1, 0xff00, 0x00c0);
+  if (!ft93xx_write_byte (op, 0x9a, 0) || !channels_configured ||
+      !checked_write (op, state, 0x1880, 0x4146) ||
+      !masked_write (op, state, 0x1881, 0xfffe, 0x0042) ||
+      !masked_write (op, state, 0x1884, 0xfff8, 3) ||
+      !checked_write (op, state, 0x1a8a, 0x00ff) ||
+      !masked_write (op, state, 0x1a83, 0xffff, 8))
+    return 0;
+  state->mode = 0xa1;
+  fdt->fdt_configured = 1;
+  return 1;
+}
+
 int
 ft93xx_configure_fdt (const struct ft93xx_operation *operation,
                       uint16_t chip_id, uint8_t foundry,
@@ -200,6 +252,10 @@ ft93xx_configure_fdt (const struct ft93xx_operation *operation,
 {
   const struct ft93xx_operation op = *operation;
   uint16_t word;
+
+  if (state->fte6600_oem_fdt)
+    return chip_id == 0x9391 && configure_fte6600_fdt (&op, state, fdt);
+
   unsigned int gain = chip_id == 0x9391 || chip_id == 0x9392 ? 7 :
                       chip_id == 0x9397 ? 11 : 10;
   uint16_t dac = (uint16_t) (0x3000u | ((unsigned int) state->dac_polarity << 14) |

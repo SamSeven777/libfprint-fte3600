@@ -288,6 +288,7 @@ fte3600_device_create (
       !config->io.gpio || !config->io.boundary || !config->io.clock_ms ||
       !config->io.error || !config->io.clear_error || config->prefer_running_application > 1 || config->prefer_fw9369 > 1 || config->startup.scene != 0 ||
       config->startup.initial_model != FTE3600_MODEL_UNKNOWN || config->startup.resume_cleanup ||
+      config->fte6600_image_low12 > 1 ||
       ((config->startup.firmware || config->startup.firmware_length) && !legacy_sensor (config->legacy_firmware_model)))
     return FTE3600_DEVICE_INVALID_ARGUMENT;
   struct fte3600_device_session *s = calloc (1, sizeof (*s));
@@ -708,8 +709,12 @@ raw_capture (struct fte3600_device_session *s, uint16_t *out)
   struct fte3600_ft93xx_preparation *p = &s->factory.word.modern.preparation;
   struct fte3600_ft93xx_diagnostics d;
 
-  s->status.component_error = fte3600_ft93xx_capture_retained (p->identity.chip_id, p->identity.raw_id, &p->geometry,
-                                                               &s->raw_state, 1, s->raw, s->raw_bytes, &s->modern_io, &d);
+  if (s->config.fte6600_image_low12 && p->identity.chip_id == 0x9391 && p->identity.raw_id == 0x9391)
+    s->status.component_error = fte3600_ft93xx_capture_fte6600 (&p->geometry, &s->raw_state,
+                                                               s->raw, s->raw_bytes, &s->modern_io, &d);
+  else
+    s->status.component_error = fte3600_ft93xx_capture_retained (p->identity.chip_id, p->identity.raw_id, &p->geometry,
+                                                                 &s->raw_state, 1, s->raw, s->raw_bytes, &s->modern_io, &d);
   if (s->status.component_error || modern_transport_bad (&d))
     return FTE3600_DEVICE_ACQUISITION_ERROR;
   memcpy (out, s->raw, s->image_bytes * sizeof (uint16_t));

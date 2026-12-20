@@ -283,7 +283,8 @@ worker (GTask *task, gpointer source, gpointer task_data, GCancellable *cancel)
     {
       struct fte3600_linux_runtime_config config = { .spidev_path = work->resource,
                                                     .fast_open = work->action == FPI_DEVICE_ACTION_OPEN,
-                                                    .fw9369_hint = &self->fw9369_hint };
+                                                    .fw9369_hint = &self->fw9369_hint,
+                                                    .fte6600_image_low12 = g_strcmp0 (g_getenv ("FTE6600_IMAGE_LOW12"), "1") == 0 };
       struct fte3600_device_status status;
       Fte3600AuthIdentity opened_identity;
       if (fte3600_linux_runtime_open (&config, cancel, &self->runtime, &diag))

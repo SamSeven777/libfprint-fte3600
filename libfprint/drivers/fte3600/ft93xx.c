@@ -170,7 +170,7 @@ fte3600_ft93xx_image_read (
 }
 
 static int
-decode_samples (uint8_t *payload, size_t samples, uint16_t raw_id, unsigned low10)
+decode_samples (uint8_t *payload, size_t samples, uint16_t raw_id, uint16_t mask, unsigned low10)
 {
   for (size_t i = 0; i < samples; i += 4)
     {
@@ -180,7 +180,7 @@ decode_samples (uint8_t *payload, size_t samples, uint16_t raw_id, unsigned low1
           unsigned word = ((unsigned int) payload[2 * (i + j)] << 8) | payload[2 * (i + j) + 1];
           if (low10 && (word & 0x0c00))
             return 0;
-          group[j] = (uint16_t) (low10 ? (word & 0x03ff) << 2 : word & 0x0ffc);
+          group[j] = (uint16_t) (low10 ? (word & 0x03ff) << 2 : word & mask);
         }
       for (size_t j = 0; j < 4; ++j)
         {
@@ -205,13 +205,13 @@ fte3600_ft93xx_capture (
                                           count, payload, capacity, io, diagnostics);
 }
 
-enum fte3600_ft93xx_status
-fte3600_ft93xx_capture_retained (
+static enum fte3600_ft93xx_status
+capture_image (
   uint16_t chip_id, uint16_t raw_id,
   const struct fte3600_ft93xx_geometry *geometry,
   struct fte3600_ft93xx_state *state, uint8_t count,
   uint8_t *payload, size_t capacity, const struct fte3600_ft93xx_io *io,
-  struct fte3600_ft93xx_diagnostics *diagnostics)
+  struct fte3600_ft93xx_diagnostics *diagnostics, uint16_t mask)
 {
   const struct ft93xx_profile *p = ft93xx_lookup_profile (chip_id);
   enum fte3600_ft93xx_status error = FTE3600_FT93XX_TRANSPORT_ERROR;
@@ -258,8 +258,29 @@ fte3600_ft93xx_capture_retained (
   if (!ft93xx_read_fifo (&op, payload, length) || !ft93xx_write_word (&op, 0x1a84, 0x20))
     return error;
   samples = (size_t) geometry->width * geometry->height;
-  decode_samples (payload, samples, raw_id, 0);
+  decode_samples (payload, samples, raw_id, mask, 0);
   return FTE3600_FT93XX_OK;
+}
+
+enum fte3600_ft93xx_status
+fte3600_ft93xx_capture_retained (
+  uint16_t chip_id, uint16_t raw_id,
+  const struct fte3600_ft93xx_geometry *geometry,
+  struct fte3600_ft93xx_state *state, uint8_t count,
+  uint8_t *payload, size_t capacity, const struct fte3600_ft93xx_io *io,
+  struct fte3600_ft93xx_diagnostics *diagnostics)
+{
+  return capture_image (chip_id, raw_id, geometry, state, count, payload, capacity, io, diagnostics, 0x0ffc);
+}
+
+enum fte3600_ft93xx_status
+fte3600_ft93xx_capture_fte6600 (
+  const struct fte3600_ft93xx_geometry *geometry, struct fte3600_ft93xx_state *state,
+  uint8_t *payload, size_t capacity, const struct fte3600_ft93xx_io *io,
+  struct fte3600_ft93xx_diagnostics *diagnostics)
+{
+  /* The FTE6600 OEM 0x9391 full-image path retains bits 0–11 before scaling. */
+  return capture_image (0x9391, 0x9391, geometry, state, 1, payload, capacity, io, diagnostics, 0x0fff);
 }
 
 static int
@@ -519,6 +540,9 @@ prepare_startup (
   uint16_t chip = output->identity.chip_id, raw = output->identity.raw_id;
   if (ft93xx_lookup_profile (chip) == NULL)
     return FTE3600_FT93XX_UNSUPPORTED_DEVICE;
+  if (device != NULL && device->fte6600_oem_fdt && (chip != 0x9391 || raw != 0x9391))
+    return FTE3600_FT93XX_UNSUPPORTED_DEVICE;
+  output->state.fte6600_oem_fdt = device != NULL && device->fte6600_oem_fdt;
   output->state.probe_wait_ready = probe_wait_ready && chip == 0x9391 && raw == 0x9391;
   if (!ft93xx_spi_mode (&op) || !select_foundry (&op, chip, raw, &output->foundry) ||
       !efuse_byte (&op, chip, output->foundry, 0x13, &version_byte))
@@ -675,8 +699,8 @@ fdt_measure (const struct fdt_operation *op)
 {
   uint16_t word;
   uint16_t status_or = 0;
-  const unsigned attempts = op->state->probe_wait_ready ? 3 : 5;
-  const unsigned polls = op->state->probe_wait_ready ? 80 : 5;
+  const unsigned attempts = op->state->fte6600_oem_fdt ? 1 : op->state->probe_wait_ready ? 3 : 5;
+  const unsigned polls = !op->state->fte6600_oem_fdt && op->state->probe_wait_ready ? 80 : 5;
 
   if (!fdt_prepare (op))
     return 0;
@@ -713,7 +737,7 @@ fdt_measure (const struct fdt_operation *op)
       op->diagnostics->timeout_subtract_baseline = op->state->subtract_baseline;
       op->diagnostics->timeout_threshold_mode = op->control->analog.threshold_mode;
     }
-  return !op->state->probe_wait_ready;
+  return !op->state->probe_wait_ready && !op->state->fte6600_oem_fdt;
 }
 
 static int
@@ -840,6 +864,119 @@ io_error:
   return -1;
 }
 
+static void
+store_fdt_baseline (struct fte3600_ft93xx_fdt_controller *controller,
+                    const uint16_t values[4], unsigned int correction)
+{
+  uint8_t bytes[8];
+  for (size_t i = 0; i < 4; ++i)
+    {
+      uint16_t value = (uint16_t) (values[i] - correction);
+      controller->base_up[i] = controller->base_down[i] = value;
+      bytes[2 * i] = (uint8_t) value;
+      bytes[2 * i + 1] = (uint8_t) (value >> 8);
+    }
+  controller->base_up_checksum = controller->base_down_checksum = ft93xx_crc16 (bytes, 8);
+}
+
+/* Independent bounded search using the FTE6600 OEM thresholds and scan modes.
+ * The vendor firmware uses two different search heuristics; this trial uses
+ * a bracketed search and accepts only acknowledged manual FDT readings. */
+static int
+fte6600_fdt_find_dac (const struct fdt_operation *op)
+{
+  unsigned int lower = 1, upper = 250, dac = 92, selected = 0;
+  int below_target = 0;
+  struct fte3600_ft93xx_fdt_controller *control = op->control;
+
+  control->analog.threshold_mode = 1;
+  if (op->diagnostics != NULL)
+    ++op->diagnostics->search_attempts;
+  while (lower <= upper)
+    {
+      uint16_t samples[4];
+      control->analog.fdt_dac = (uint8_t) dac;
+      if (!fdt_sample (op, samples))
+        return -1;
+      unsigned int average = ((unsigned int) samples[0] + samples[1] + samples[2] + samples[3]) / 4;
+      if (average == 512)
+        return 1;
+      if (average < 512)
+        {
+          below_target = 1;
+          lower = dac + 1;
+        }
+      else
+        {
+          selected = dac;
+          upper = dac - 1;
+        }
+      dac = lower + (upper >= lower ? (upper - lower) / 2 : 0);
+    }
+  if (!selected || !below_target)
+    {
+      if (op->diagnostics != NULL)
+        ++op->diagnostics->search_failures;
+      return 0;
+    }
+  control->analog.fdt_dac = (uint8_t) selected;
+  return 1;
+}
+
+static enum fte3600_ft93xx_status
+fte6600_fdt_baseline (const struct fdt_operation *op, unsigned int count)
+{
+  struct fte3600_ft93xx_fdt_controller *control = op->control;
+  int found_dac = 0;
+
+  op->state->subtract_baseline = 0;
+  control->dac_calibrated = 0;
+  for (unsigned int round = 0; round < 3; ++round)
+    {
+      if (op->diagnostics != NULL)
+        ++op->diagnostics->baseline_rounds;
+      int search = fte6600_fdt_find_dac (op);
+      if (search < 0)
+        return *op->wire.error;
+      if (!search)
+        continue;
+
+      found_dac = 1;
+      control->analog.threshold_mode = 0;
+      uint16_t minima[4] = {1023, 1023, 1023, 1023};
+      uint16_t previous[4] = {0};
+      unsigned int stable = 0;
+      for (unsigned int sample = 0; sample < count && stable < 3; ++sample)
+        {
+          uint16_t values[4];
+          if (!fdt_sample (op, values))
+            return *op->wire.error;
+          int changed = 0;
+          for (size_t i = 0; i < 4; ++i)
+            {
+              if (values[i] < minima[i])
+                minima[i] = values[i];
+              int delta = (int) values[i] - previous[i];
+              changed |= delta < -5 || delta > 5;
+              previous[i] = values[i];
+            }
+          stable = changed ? 1 : stable + 1;
+        }
+      int valid = 1;
+      for (size_t i = 0; i < 4; ++i)
+        valid &= minima[i] >= 300 && minima[i] <= 700;
+      if (valid)
+        {
+          store_fdt_baseline (control, minima, 30);
+          control->dac_calibrated = 1;
+          if (op->diagnostics != NULL)
+            op->diagnostics->baseline_valid = 1;
+          return FTE3600_FT93XX_OK;
+        }
+    }
+  return found_dac ? FTE3600_FT93XX_FDT_INVALID_BASE : FTE3600_FT93XX_FDT_SEARCH_FAILED;
+}
+
 static int
 fdt_adjust (const struct fdt_operation *op, uint16_t values[4])
 {
@@ -867,15 +1004,7 @@ fdt_adjust (const struct fdt_operation *op, uint16_t values[4])
         }
       values[i] = (uint16_t) ((int) values[i] - op->control->margin - difference);
     }
-  uint8_t bytes[8];
-  for (size_t i = 0; i < 4; ++i)
-    {
-      uint16_t value = (uint16_t) (values[i] - correction);
-      op->control->base_up[i] = op->control->base_down[i] = value;
-      bytes[2 * i] = (uint8_t) value;
-      bytes[2 * i + 1] = (uint8_t) (value >> 8);
-    }
-  op->control->base_up_checksum = op->control->base_down_checksum = ft93xx_crc16 (bytes, 8);
+  store_fdt_baseline (op->control, values, correction);
   return 1;
 }
 
@@ -943,6 +1072,17 @@ fdt_arm (const struct fdt_operation *op, uint32_t features, unsigned int directi
 
   if (!fdt_prepare (op))
     return 0;
+  if (op->state->fte6600_oem_fdt)
+    {
+      if (!fdt_write_base (op, direction ? op->control->base_down : op->control->base_up) ||
+          !ft93xx_read_word (&op->wire, 0x1881, &word) ||
+          !ft93xx_write_word (&op->wire, 0x1881, (uint16_t) ((word & 0xff7c) | (direction ? 0x81 : 0))) ||
+          !ft93xx_write_word (&op->wire, 0x1a84, 0x002f) ||
+          !ft93xx_command (&op->wire, 0xc2))
+        return 0;
+      op->control->armed_direction = (uint8_t) direction;
+      return 1;
+    }
   if ((features & 2) && (!ft93xx_read_word (&op->wire, 0x1817, &word) ||
                          !ft93xx_write_word (&op->wire, 0x1817, (uint16_t) (word & 0xfffc)) ||
                          !ft93xx_write_word (&op->wire, 0x1889, 4)))
@@ -972,7 +1112,8 @@ fte3600_ft93xx_fdt_run (
   if (state == NULL || controller == NULL || !valid_io (io) || foundry > 3 ||
       action < FTE3600_FT93XX_FDT_MEASURE || action > FTE3600_FT93XX_FDT_STOP ||
       state->dac_polarity > 3 || state->subtract_baseline > 1 || state->configured > 1 ||
-      state->check_registers > 2 || controller->analog.fdt_configured > 1 ||
+      state->check_registers > 2 || state->fte6600_oem_fdt > 1 ||
+      (state->fte6600_oem_fdt && chip_id != 0x9391) || controller->analog.fdt_configured > 1 ||
       controller->analog.threshold_mode > 1 || controller->dac_calibrated > 1 ||
       controller->damaged > 1 || controller->armed_direction > 1 ||
       controller->step == 0 || controller->max_dac < 2 ||
@@ -1013,7 +1154,10 @@ fte3600_ft93xx_fdt_run (
     case FTE3600_FT93XX_FDT_ADJUST_BASE: result = fdt_adjust (&op, values);
       break;
 
-    case FTE3600_FT93XX_FDT_BASELINE: result = fdt_baseline (&op, argument);
+    case FTE3600_FT93XX_FDT_BASELINE:
+      if (state->fte6600_oem_fdt)
+        return fte6600_fdt_baseline (&op, argument);
+      result = fdt_baseline (&op, argument);
       break;
 
     case FTE3600_FT93XX_FDT_WRITE_BASE: result = fdt_write_base (&op, values);
@@ -1237,7 +1381,7 @@ navigation_capture (const struct navigation_operation *op,
     return 0;
   if (summary != NULL)
     summarize_fifo_words ((const uint8_t *) op->pixels, op->samples, summary);
-  if (!decode_samples ((uint8_t *) op->pixels, op->samples, op->raw, op->control->probe_ft9769_low10))
+  if (!decode_samples ((uint8_t *) op->pixels, op->samples, op->raw, 0x0ffc, op->control->probe_ft9769_low10))
     {
       if (op->diagnostics != NULL)
         op->diagnostics->low10_format_mismatch = 1;
@@ -1572,7 +1716,7 @@ fte3600_ft93xx_full_startup (
   if (device == NULL || pixels == NULL || capacity < FTE3600_FT93XX_STARTUP_SAMPLES ||
       !valid_io (io) || device->preparation.state.check_registers > 2 ||
       device->fdt.analog.threshold_mode > 1 || device->fdt.dac_calibrated > 1 ||
-      device->fdt.damaged > 1 || device->image.initialized > 1)
+      device->fdt.damaged > 1 || device->image.initialized > 1 || device->fte6600_oem_fdt > 1)
     return FTE3600_FT93XX_INVALID_ARGUMENT;
   struct fte3600_ft93xx_startup_diagnostics local = {0};
   struct fte3600_ft93xx_startup_diagnostics *d = diagnostics == NULL ? &local : diagnostics;

@@ -417,6 +417,7 @@ startup (struct operation *op)
       op->r->modern_ran = 1;
       phase (op, FTE3600_FI_MODERN_STARTUP, 1, 0, 0);
       op->s->word.modern.image.probe_ft9769_low10 = op->in->probe_ft9769_low10;
+      op->s->word.modern.fte6600_oem_fdt = op->in->fte6600_oem_fdt;
       op->r->child_status = fte3600_ft93xx_full_startup (&op->s->word.modern, op->w->pixels, FTE3600_FT93XX_STARTUP_SAMPLES, &io, &observer, &op->r->word.modern);
       if (op->modern_phase >= 0)
         phase (op, (enum fte3600_factory_integration_phase) op->modern_phase, 0, 0, 0);
@@ -508,6 +509,8 @@ run (
           CHECK (word (&op, FTE3600_FACTORY_WORD_WAKE, 0, NULL));
           CHECK (word (&op, FTE3600_FACTORY_WORD_PROBE, 0, &id));
           enum fte3600_factory_model m = word_model (id);
+          if (in->fte6600_oem_fdt && m != FTE3600_MODEL_UNKNOWN && m != FTE3600_MODEL_FT9769)
+            return FTE3600_FACTORY_INTEGRATION_UNCONFIRMED_IDENTITY;
           if (m != FTE3600_MODEL_UNKNOWN)
             {
               if (in->scene == 2)
@@ -525,8 +528,10 @@ run (
           if (!attempt)
             CHECK (word (&op, FTE3600_FACTORY_WORD_RESET, 10, NULL));
         }
-      if (!round)
+      if (!round || (in->fte6600_oem_fdt && round == 1))
         continue;
+      if (in->fte6600_oem_fdt)
+        return FTE3600_FACTORY_INTEGRATION_UNCONFIRMED_IDENTITY;
       int app = 0;
       if (round == 1)
         {
@@ -564,6 +569,8 @@ run (
     }
   goto complete;
 byte_complete:
+  if (in->fte6600_oem_fdt)
+    return FTE3600_FACTORY_INTEGRATION_UNCONFIRMED_IDENTITY;
   r->model = FTE3600_MODEL_FT9368;
   discard (&op);
   if (!select_sensor (&op))

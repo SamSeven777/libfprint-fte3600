@@ -39,7 +39,7 @@ struct fte3600_ft93xx_state
   uint16_t integration;
   uint8_t  sample_time, sample_mode, subtract_baseline;
   uint8_t  mode, configured, check_registers;
-  uint8_t  probe_wait_ready;
+  uint8_t  probe_wait_ready, fte6600_oem_fdt;
 };
 
 struct fte3600_ft93xx_io
@@ -227,6 +227,7 @@ struct fte3600_ft93xx_device
   struct fte3600_ft93xx_fdt_controller   fdt;
   struct fte3600_ft93xx_image_controller image;
   struct fte3600_ft93xx_final_state final;
+  unsigned fte6600_oem_fdt;
 };
 
 enum fte3600_ft93xx_startup_phase {
@@ -474,6 +475,10 @@ enum fte3600_ft93xx_status fte3600_ft93xx_capture_retained (uint16_t            
                                                             size_t                                capacity,
                                                             const struct fte3600_ft93xx_io       *io,
                                                             struct fte3600_ft93xx_diagnostics    *diagnostics);
+/* Single full image on an identified FTE6600 / 0x9391 with the OEM sample mask. */
+enum fte3600_ft93xx_status fte3600_ft93xx_capture_fte6600 (
+  const struct fte3600_ft93xx_geometry *, struct fte3600_ft93xx_state *,
+  uint8_t *, size_t, const struct fte3600_ft93xx_io *, struct fte3600_ft93xx_diagnostics *);
 
 /* Bounded inner identification: voltage/SPI-mode preparation, then at most
  * three ID attempts. No GPIO reset, board selection, firmware or startup.
