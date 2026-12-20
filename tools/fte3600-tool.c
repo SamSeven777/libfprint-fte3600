@@ -188,6 +188,8 @@ diagnostic (const struct fte3600_linux_runtime_diagnostic *d)
       if (s->image.readiness_timeouts)
         printf ("First image-readiness timeout: last reply=0x%04x expected bit=0x0020\n",
                 (unsigned) s->image.first_readiness_timeout_reply);
+      if (s->image.low10_format_mismatch)
+        puts ("Low-10-bit trial received a pixel word with bit 10 or 11 set.");
     }
   if (d->firmware_file[0])
     printf ("Firmware file: %s\n", d->firmware_file);
@@ -231,6 +233,7 @@ probe_main (int argc, char **argv)
             "Requires root and the ABI 2 ACPI bridge. Stop other sensor clients first.\n"
             "Keep the sensor untouched: startup may upload firmware and calibrate.\n"
             "Set FTE3600_CALIBRATION_TRACE=1 for image search statistics.\n"
+            "Set FTE3600_LEBOOK_LOW10=1 only for the LeBook II calibration trial.\n"
             "Does not request enrollment, verification or save fingerprint images.");
       return 0;
     }
@@ -242,10 +245,13 @@ probe_main (int argc, char **argv)
     }
   config.spidev_path = argv[1];
   config.firmware_dir = argc == 3 ? argv[2] : NULL;
+  config.probe_ft9769_low10 = g_strcmp0 (g_getenv ("FTE3600_LEBOOK_LOW10"), "1") == 0;
   gboolean trace = g_strcmp0 (g_getenv ("FTE3600_CALIBRATION_TRACE"), "1") == 0;
   printf ("SPI device: %s\nFirmware directory: %s\n",
           config.spidev_path, config.firmware_dir ? config.firmware_dir : FTE3600_FIRMWARE_DIR);
   puts ("Running driver startup; keep the sensor untouched.");
+  if (config.probe_ft9769_low10)
+    puts ("Experimental LeBook II calibration: decode right-aligned 10-bit FT9769 samples.");
   fflush (stdout);
   rc = fte3600_linux_runtime_open (&config, NULL, &runtime, &d);
   if (rc)

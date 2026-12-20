@@ -380,12 +380,6 @@ identify_ready (struct fte3600_device_session *s)
       s->status.height = p->geometry.height;
       s->status.extra_rows = p->geometry.extra_rows;
       s->status.calibrated_image_dac = p->state.dac;
-      if (r->modern_ran)
-        {
-          s->status.modern_startup = *d;
-          s->status.modern_startup_ran = 1;
-          s->status.modern_startup_status = r->child_status;
-        }
       if (!r->modern_ran || r->child_status || !d->completed || !d->fdt.baseline_valid ||
           d->fdt.search_failures || d->fdt.readiness_timeouts || d->image.search_failures ||
           d->image.mode_timeouts || d->image.readiness_timeouts || modern_transport_bad (&d->transport))
@@ -533,6 +527,12 @@ fte3600_device_start (struct fte3600_device_session *s)
                                                                                  &s->factory, &s->startup_storage, sizeof (s->startup_storage), &s->factory_io, NULL, &s->startup_result);
   s->status.model = s->factory.selected_model;
   s->status.compatibility_status = s->startup_result.status;
+  if (s->startup_result.modern_ran)
+    {
+      s->status.modern_startup = s->startup_result.word.modern;
+      s->status.modern_startup_ran = 1;
+      s->status.modern_startup_status = s->startup_result.child_status;
+    }
   if (s->status.component_error == FTE3600_FACTORY_INTEGRATION_MISSING_FIRMWARE)
     error = FTE3600_DEVICE_MISSING_FIRMWARE;
   else if (s->status.component_error == FTE3600_FACTORY_INTEGRATION_UNCONFIRMED_IDENTITY)

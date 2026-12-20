@@ -169,21 +169,26 @@ fte3600_ft93xx_image_read (
   return ft93xx_read_fifo (&op, payload, length) ? FTE3600_FT93XX_OK : error;
 }
 
-static void
-decode_samples (uint8_t *payload, size_t samples, uint16_t raw_id)
+static int
+decode_samples (uint8_t *payload, size_t samples, uint16_t raw_id, unsigned low10)
 {
   for (size_t i = 0; i < samples; i += 4)
     {
       uint16_t group[4];
       for (size_t j = 0; j < 4; ++j)
-        group[j] = (uint16_t) (((unsigned int) payload[2 * (i + j)] << 8 |
-                                payload[2 * (i + j) + 1]) & 0x0ffc);
+        {
+          unsigned word = ((unsigned int) payload[2 * (i + j)] << 8) | payload[2 * (i + j) + 1];
+          if (low10 && (word & 0x0c00))
+            return 0;
+          group[j] = (uint16_t) (low10 ? (word & 0x03ff) << 2 : word & 0x0ffc);
+        }
       for (size_t j = 0; j < 4; ++j)
         {
           uint16_t value = group[raw_id == 0x9392 ? 3 - j : j];
           memcpy (payload + 2 * (i + j), &value, sizeof (value));
         }
     }
+  return 1;
 }
 
 enum fte3600_ft93xx_status
@@ -253,7 +258,7 @@ fte3600_ft93xx_capture_retained (
   if (!ft93xx_read_fifo (&op, payload, length) || !ft93xx_write_word (&op, 0x1a84, 0x20))
     return error;
   samples = (size_t) geometry->width * geometry->height;
-  decode_samples (payload, samples, raw_id);
+  decode_samples (payload, samples, raw_id, 0);
   return FTE3600_FT93XX_OK;
 }
 
@@ -1065,7 +1070,7 @@ fte3600_ft93xx_image_controller_defaults (
   *controller = (struct fte3600_ft93xx_image_controller){
     0, initial.dac, 0, 868,
     chip_id == 0x9363 || chip_id == 0x9365 || chip_id == 0x9372 ? 127 : 255,
-    chip_id == 0x9363 || chip_id == 0x9372 ? 15 : 6
+    chip_id == 0x9363 || chip_id == 0x9372 ? 15 : 6, 0
   };
   return FTE3600_FT93XX_OK;
 }
@@ -1194,7 +1199,12 @@ navigation_capture (const struct navigation_operation *op,
     return 0;
   if (summary != NULL)
     summarize_fifo_words ((const uint8_t *) op->pixels, op->samples, summary);
-  decode_samples ((uint8_t *) op->pixels, op->samples, op->raw);
+  if (!decode_samples ((uint8_t *) op->pixels, op->samples, op->raw, op->control->probe_ft9769_low10))
+    {
+      if (op->diagnostics != NULL)
+        op->diagnostics->low10_format_mismatch = 1;
+      return 0;
+    }
   return ft93xx_write_word (&op->wire, 0x1a84, 0x20);
 }
 
@@ -1389,6 +1399,9 @@ fte3600_ft93xx_image_cal_run (
     return FTE3600_FT93XX_INVALID_ARGUMENT;
   if (p == NULL)
     return FTE3600_FT93XX_UNSUPPORTED_DEVICE;
+  if (controller->probe_ft9769_low10 &&
+      (controller->probe_ft9769_low10 != 1 || chip_id != 0x9391 || raw_id != 0x9391))
+    return FTE3600_FT93XX_INVALID_ARGUMENT;
   uint16_t rows = navigation_rows (chip_id);
   size_t samples = (size_t) p->width * rows;
   size_t needed = action == FTE3600_FT93XX_IMAGE_STATISTIC && mode == 0 ? (size_t) p->width * p->height : samples;

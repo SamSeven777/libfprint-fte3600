@@ -160,6 +160,7 @@ struct fte3600_ft93xx_image_controller
   uint8_t  nav_ready, default_dac, initialized;
   uint16_t statistic;
   uint8_t  max_dac, step;
+  unsigned probe_ft9769_low10;
 };
 
 enum fte3600_ft93xx_image_action {
@@ -201,6 +202,7 @@ struct fte3600_ft93xx_image_diagnostics
   uint8_t                           first_mode_timeout_reply;
   uint16_t                          last_readiness_reply;
   uint8_t                           last_mode_reply;
+  uint8_t                           low10_format_mismatch;
   uint16_t                          trace_count;
   struct fte3600_ft93xx_image_trace_entry trace[FTE3600_FT93XX_IMAGE_TRACE_CAPACITY];
 };

@@ -416,6 +416,7 @@ startup (struct operation *op)
       phase (op, FTE3600_FI_MODERN_BIND, 0, 0, 0);
       op->r->modern_ran = 1;
       phase (op, FTE3600_FI_MODERN_STARTUP, 1, 0, 0);
+      op->s->word.modern.image.probe_ft9769_low10 = op->in->probe_ft9769_low10;
       op->r->child_status = fte3600_ft93xx_full_startup (&op->s->word.modern, op->w->pixels, FTE3600_FT93XX_STARTUP_SAMPLES, &io, &observer, &op->r->word.modern);
       if (op->modern_phase >= 0)
         phase (op, (enum fte3600_factory_integration_phase) op->modern_phase, 0, 0, 0);

@@ -59,6 +59,7 @@ struct fte3600_linux_runtime_config
    * Unknown or mismatched replies retain the complete cold path. */
   unsigned fast_open;
   struct fte3600_linux_runtime_hint *fw9369_hint;
+  unsigned probe_ft9769_low10;
 };
 struct fte3600_linux_runtime_frame
 {

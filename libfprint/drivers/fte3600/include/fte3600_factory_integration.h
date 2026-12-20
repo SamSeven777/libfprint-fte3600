@@ -15,6 +15,7 @@ struct fte3600_factory_integration_input
   struct fte3600_ft9368_boot_image pram, application;
   const uint8_t                   *firmware;
   size_t                           firmware_length;
+  unsigned                         probe_ft9769_low10;
 };
 struct fte3600_factory_integration_state
 {

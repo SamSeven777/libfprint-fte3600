@@ -29,6 +29,7 @@ struct bus {
     unsigned linux_policy_reads,linux_policy_writes;
     unsigned application_probe,application_reads,application_wakes;
     int application_reject,application_io_error;
+    int low10_calibration_fifo;
 };
 static const struct event *event(struct bus *b,int kind)
 {
@@ -114,6 +115,13 @@ static uint32_t spi(void *context,uint8_t *tx,size_t n)
         }
         record_write(b,tx,n);
         if (e->size) memcpy(tx+e->offset,e->response,e->size);
+        if (b->low10_calibration_fifo && n >= 8 && e->tx[0] == 6 && e->tx[1] == 0xf9) {
+            for (size_t i = 6; i + 1 < n - 2; i += 2) {
+                unsigned pixel = ((unsigned) tx[i] << 8 | tx[i + 1]) & 0x0ffc;
+                tx[i] = (uint8_t) (pixel >> 10);
+                tx[i + 1] = (uint8_t) (pixel >> 2);
+            }
+        }
         return e->status;
     }
     if ((n>1000 && (tx[0]==6 || tx[0]==0x90 || (tx[0]==4 && tx[2]==0x34))) && b->fail_fifo) {
@@ -322,6 +330,46 @@ static void missing_firmware(void)
         free(b);
     }
 }
+static void lebook_low10_calibration(void)
+{
+    test_name = "opt-in FT9769 calibration with right-aligned wire samples";
+    for (size_t i = 0; i < sizeof(fixtures) / sizeof(fixtures[0]); ++i) {
+        const struct fixture *f = &fixtures[i];
+        if (f->chip != 0x9391 || f->raw != 0x9391)
+            continue;
+        struct bus *b = calloc(1, sizeof(*b));
+        CHECK(b);
+        b->fixture = f;
+        b->mode = 0x50;
+        b->low10_calibration_fifo = 1;
+        struct fte3600_device_config c = config(b, 0);
+        c.startup.probe_ft9769_low10 = 1;
+        struct fte3600_device_session *s = NULL;
+        success(fte3600_device_create(&c, &s), s);
+        success(fte3600_device_start(s), s);
+        CHECK(b->next == f->count);
+        struct fte3600_device_status r = status(s);
+        const struct fte3600_ft93xx_image_diagnostics *image = &r.modern_startup.image;
+        CHECK(r.startup_complete && r.calibration_complete && r.modern_startup_ran);
+        CHECK(!image->search_failures && !image->low10_format_mismatch && image->trace_count >= 2);
+        const struct fte3600_ft93xx_image_trace_entry *last = &image->trace[image->trace_count - 1];
+        CHECK(last->fifo.maximum <= 0x03ff && last->median_bin > 255);
+        CHECK(last->fifo.words_with_bits_0_1 && !last->fifo.words_with_bits_10_11);
+        fte3600_device_close(s);
+        memset(b, 0, sizeof(*b));
+        b->fixture = f;
+        b->mode = 0x50;
+        success(fte3600_device_create(&c, &s), s);
+        CHECK(fte3600_device_start(s) == FTE3600_DEVICE_STARTUP_ERROR);
+        r = status(s);
+        CHECK(!r.startup_complete && r.modern_startup_ran && r.modern_startup.image.low10_format_mismatch);
+        fte3600_device_close(s);
+        free(b);
+        puts("PASS opt-in calibration with right-aligned FT9769 samples");
+        return;
+    }
+    CHECK(0);
+}
 static void incomplete_calibration(void)
 {
     test_name="compatibility success is not acknowledged calibration";
@@ -502,5 +550,6 @@ int main(void)
     for(size_t i=0;i<sizeof(fixtures)/sizeof(fixtures[0]);++i) {
         if(!fixtures[i].unconfirmed_stop && fixtures[i].model!=FTE3600_MODEL_FW9369)scenario(&fixtures[i]);
     }
+    lebook_low10_calibration();
     running_application_open();raw_array_edges();raw_reference_contamination();missing_firmware();incomplete_calibration();refuse_guessed_firmware();legacy_terminal_recovery_errors();puts("PASS missing/mismatched firmware; real start→arm→capture, baseline reuse, geometry, cancel, failure and recovery");return 0;
 }
