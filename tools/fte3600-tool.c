@@ -200,14 +200,18 @@ print_calibration_trace (const struct fte3600_ft93xx_image_diagnostics *image)
 {
   printf ("Image calibration search trace (%u steps, target median bin 868)\n",
           (unsigned) image->trace_count);
-  puts ("search,step,dac,median_bin,mode_reply,readiness_reply");
+  puts ("search,step,dac,median_bin,mode_reply,readiness_reply,"
+        "fifo_words,fifo_min,fifo_max,fifo_or,fifo_words_bits_10_11,fifo_words_bits_0_1");
   for (unsigned i = 0; i < image->trace_count; i++)
     {
       const struct fte3600_ft93xx_image_trace_entry *entry = &image->trace[i];
-      printf ("%u,%u,%u,%u,0x%02x,0x%04x\n", (unsigned) entry->search,
+      printf ("%u,%u,%u,%u,0x%02x,0x%04x,%u,0x%04x,0x%04x,0x%04x,%u,%u\n", (unsigned) entry->search,
               (unsigned) entry->step, (unsigned) entry->dac,
               (unsigned) entry->median_bin, (unsigned) entry->mode_reply,
-              (unsigned) entry->readiness_reply);
+              (unsigned) entry->readiness_reply, (unsigned) entry->fifo.words,
+              (unsigned) entry->fifo.minimum, (unsigned) entry->fifo.maximum,
+              (unsigned) entry->fifo.or_mask, (unsigned) entry->fifo.words_with_bits_10_11,
+              (unsigned) entry->fifo.words_with_bits_0_1);
     }
 }
 

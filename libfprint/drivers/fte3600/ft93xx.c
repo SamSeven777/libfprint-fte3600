@@ -1094,8 +1094,31 @@ navigation_prepare (const struct navigation_operation *op, int configure_image)
   return result;
 }
 
+static void
+summarize_fifo_words (const uint8_t *payload, size_t samples,
+                      struct fte3600_ft93xx_fifo_summary *summary)
+{
+  struct fte3600_ft93xx_fifo_summary result = {
+    .words = (uint16_t) samples,
+    .minimum = UINT16_MAX,
+  };
+  for (size_t i = 0; i < samples; i++)
+    {
+      uint16_t word = (uint16_t) (((unsigned int) payload[2 * i] << 8) | payload[2 * i + 1]);
+      if (word < result.minimum)
+        result.minimum = word;
+      if (word > result.maximum)
+        result.maximum = word;
+      result.or_mask |= word;
+      result.words_with_bits_10_11 += (word & 0x0c00) != 0;
+      result.words_with_bits_0_1 += (word & 0x0003) != 0;
+    }
+  *summary = result;
+}
+
 static int
-navigation_capture (const struct navigation_operation *op)
+navigation_capture (const struct navigation_operation *op,
+                    struct fte3600_ft93xx_fifo_summary  *summary)
 {
   uint16_t word;
   uint8_t byte = 0;
@@ -1169,6 +1192,8 @@ navigation_capture (const struct navigation_operation *op)
     }
   if (!ft93xx_read_fifo (&op->wire, (uint8_t *) op->pixels, 2 * op->samples))
     return 0;
+  if (summary != NULL)
+    summarize_fifo_words ((const uint8_t *) op->pixels, op->samples, summary);
   decode_samples ((uint8_t *) op->pixels, op->samples, op->raw);
   return ft93xx_write_word (&op->wire, 0x1a84, 0x20);
 }
@@ -1229,7 +1254,7 @@ navigation_refine (const struct navigation_operation *op)
   op->state->dac = (uint8_t) (previous_dac + (left > 20 ? 1 : -1));
   if (op->diagnostics != NULL)
     ++op->diagnostics->refinement_captures;
-  if (!navigation_capture (op))
+  if (!navigation_capture (op, NULL))
     return 0;
   navigation_tails (op, &left, &right);
   if ((unsigned int) left + right < previous_total)
@@ -1258,24 +1283,28 @@ navigation_search (const struct navigation_operation *op)
     op->state->dac = c->default_dac;
   for (unsigned int iteration = 0; iteration < 50; ++iteration)
     {
-      if (!navigation_capture (op))
+      struct fte3600_ft93xx_image_diagnostics *d = op->diagnostics;
+      struct fte3600_ft93xx_image_trace_entry *entry = NULL;
+      if (d != NULL && d->trace_count < FTE3600_FT93XX_IMAGE_TRACE_CAPACITY)
+        entry = &d->trace[d->trace_count];
+      if (!navigation_capture (op, entry == NULL ? NULL : &entry->fifo))
         return -1;
       unsigned int median = navigation_statistic (op, 1), current = op->state->dac;
-      struct fte3600_ft93xx_image_diagnostics *d = op->diagnostics;
-      if (d != NULL && d->trace_count < FTE3600_FT93XX_IMAGE_TRACE_CAPACITY)
-        d->trace[d->trace_count++] = (struct fte3600_ft93xx_image_trace_entry) {
-          .median_bin = (uint16_t) median,
-          .readiness_reply = d->last_readiness_reply,
-          .search = (uint8_t) d->search_attempts,
-          .step = (uint8_t) (iteration + 1),
-          .dac = (uint8_t) current,
-          .mode_reply = d->last_mode_reply,
-        };
+      if (entry != NULL)
+        {
+          entry->median_bin = (uint16_t) median;
+          entry->readiness_reply = d->last_readiness_reply;
+          entry->search = (uint8_t) d->search_attempts;
+          entry->step = (uint8_t) (iteration + 1);
+          entry->dac = (uint8_t) current;
+          entry->mode_reply = d->last_mode_reply;
+          d->trace_count++;
+        }
       if (median <= 868 && previous_statistic > 868 && current + 1 == previous_dac)
         {
           op->state->dac = (uint8_t) previous_dac;
           c->statistic = (uint16_t) previous_statistic;
-          if (!navigation_capture (op) || !navigation_refine (op))
+          if (!navigation_capture (op, NULL) || !navigation_refine (op))
             return -1;
           return 1;
         }
@@ -1324,7 +1353,7 @@ navigation_search (const struct navigation_operation *op)
       if (increasing && next >= c->max_dac)
         {
           op->state->dac = (uint8_t) (c->max_dac - 5);
-          if (!navigation_capture (op))
+          if (!navigation_capture (op, NULL))
             return -1;
           c->statistic = navigation_statistic (op, 1);
           if (!navigation_refine (op))
@@ -1374,7 +1403,7 @@ fte3600_ft93xx_image_cal_run (
   switch (action)
     {
     case FTE3600_FT93XX_IMAGE_CAPTURE:
-      return navigation_capture (&op) ? FTE3600_FT93XX_OK : error;
+      return navigation_capture (&op, NULL) ? FTE3600_FT93XX_OK : error;
 
     case FTE3600_FT93XX_IMAGE_STATISTIC:
       result->statistic = navigation_statistic (&op, mode);

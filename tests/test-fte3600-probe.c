@@ -26,6 +26,8 @@ probe_runtime_open (const struct fte3600_linux_runtime_config *c,
       d->modern_startup_ran = 1;
       d->modern_startup.image.trace_count = 1;
       d->modern_startup.image.trace[0] = (struct fte3600_ft93xx_image_trace_entry) {
+        .fifo = { .words = 8000, .minimum = 0, .maximum = 0x03ff, .or_mask = 0x03ff,
+                  .words_with_bits_10_11 = 0, .words_with_bits_0_1 = 7999 },
         .search = 1, .step = 2, .dac = 124, .median_bin = 812,
         .mode_reply = 0x58, .readiness_reply = 0x0020,
       };
@@ -105,7 +107,8 @@ reporting (gconstpointer data)
     "*Startup: FAILED*Identity unconfirmed*",
     "*Startup: OK*Cleanup: FAILED*",
     "*Running driver startup*",
-    "*Startup: FAILED*search,step,dac,median_bin,mode_reply,readiness_reply*1,2,124,812,0x58,0x0020*"
+    "*Startup: FAILED*readiness_reply,fifo_words,fifo_min,fifo_max,fifo_or,"
+    "fifo_words_bits_10_11,fifo_words_bits_0_1*1,2,124,812,0x58,0x0020,8000,0x0000,0x03ff,0x03ff,0,7999*"
   };
   g_test_trap_subprocess (NULL, 0, 0);
   g_test_trap_assert_passed ();

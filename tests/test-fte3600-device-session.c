@@ -249,6 +249,10 @@ static void scenario(const struct fixture *f)
         CHECK(abs((int) last->dac - (int) previous->dac) == 1);
         CHECK((last->median_bin > 868) != (previous->median_bin > 868));
         CHECK(last->mode_reply == 0x58 && (last->readiness_reply & 0x20));
+        CHECK(last->fifo.words > 0 && last->fifo.minimum <= last->fifo.maximum);
+        CHECK(last->fifo.maximum > 0x03ff && (last->fifo.or_mask & 0x0c00));
+        CHECK(last->fifo.words_with_bits_10_11 > 0 &&
+              last->fifo.words_with_bits_10_11 <= last->fifo.words);
     }
     if(is_legacy(f))CHECK(b->version_reads>=2);
     if(f->model==6)CHECK(r.baseline_crc==3634 && r.calibrated_image_dac==55);

@@ -179,8 +179,15 @@ struct fte3600_ft93xx_image_result
 /* Five baseline searches with up to 50 steps each. No image data is stored. */
 #define FTE3600_FT93XX_IMAGE_TRACE_CAPACITY 250
 
+struct fte3600_ft93xx_fifo_summary
+{
+  uint16_t words, minimum, maximum, or_mask;
+  uint16_t words_with_bits_10_11, words_with_bits_0_1;
+};
+
 struct fte3600_ft93xx_image_trace_entry
 {
+  struct fte3600_ft93xx_fifo_summary fifo;
   uint16_t median_bin, readiness_reply;
   uint8_t search, step, dac, mode_reply;
 };
