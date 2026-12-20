@@ -195,6 +195,22 @@ diagnostic (const struct fte3600_linux_runtime_diagnostic *d)
           d->acpi_mode, d->last_configured_mode, d->cs_control, d->cs_retry_attempted);
 }
 
+static void
+print_calibration_trace (const struct fte3600_ft93xx_image_diagnostics *image)
+{
+  printf ("Image calibration search trace (%u steps, target median bin 868)\n",
+          (unsigned) image->trace_count);
+  puts ("search,step,dac,median_bin,mode_reply,readiness_reply");
+  for (unsigned i = 0; i < image->trace_count; i++)
+    {
+      const struct fte3600_ft93xx_image_trace_entry *entry = &image->trace[i];
+      printf ("%u,%u,%u,%u,0x%02x,0x%04x\n", (unsigned) entry->search,
+              (unsigned) entry->step, (unsigned) entry->dac,
+              (unsigned) entry->median_bin, (unsigned) entry->mode_reply,
+              (unsigned) entry->readiness_reply);
+    }
+}
+
 static int
 probe_main (int argc, char **argv)
 {
@@ -210,6 +226,7 @@ probe_main (int argc, char **argv)
             "Uses the production driver's identification and full startup sequence.\n"
             "Requires root and the ABI 2 ACPI bridge. Stop other sensor clients first.\n"
             "Keep the sensor untouched: startup may upload firmware and calibrate.\n"
+            "Set FTE3600_CALIBRATION_TRACE=1 for image search statistics.\n"
             "Does not request enrollment, verification or save fingerprint images.");
       return 0;
     }
@@ -221,6 +238,7 @@ probe_main (int argc, char **argv)
     }
   config.spidev_path = argv[1];
   config.firmware_dir = argc == 3 ? argv[2] : NULL;
+  gboolean trace = g_strcmp0 (g_getenv ("FTE3600_CALIBRATION_TRACE"), "1") == 0;
   printf ("SPI device: %s\nFirmware directory: %s\n",
           config.spidev_path, config.firmware_dir ? config.firmware_dir : FTE3600_FIRMWARE_DIR);
   puts ("Running driver startup; keep the sensor untouched.");
@@ -230,6 +248,8 @@ probe_main (int argc, char **argv)
     {
       puts ("Startup: FAILED (this alone does not establish that the chip is unsupported)");
       diagnostic (&d);
+      if (trace && d.modern_startup_ran)
+        print_calibration_trace (&d.modern_startup.image);
       return 1;
     }
   rc = fte3600_linux_runtime_get_status (runtime, &status);
@@ -240,6 +260,8 @@ probe_main (int argc, char **argv)
               status.width, status.height, status.extra_rows,
               status.startup_complete, status.calibration_complete);
       puts ("Startup: OK (enrollment and verification have not been tested)");
+      if (trace && status.modern_startup_ran)
+        print_calibration_trace (&status.modern_startup.image);
     }
   else
     fprintf (stderr, "Status: %s\n", fte3600_linux_runtime_error_string (rc));

@@ -9,7 +9,7 @@
 #define FTE3600_TOOL_PROBE_ONLY
 #include "../tools/fte3600-tool.c"
 
-static enum { READY, FIRMWARE, UNCONFIRMED, CLOSE_ERROR, STATUS_ERROR } outcome;
+static enum { READY, FIRMWARE, UNCONFIRMED, CLOSE_ERROR, STATUS_ERROR, CALIBRATION_TRACE } outcome;
 static unsigned opened, closed;
 
 enum fte3600_linux_runtime_error
@@ -21,6 +21,17 @@ probe_runtime_open (const struct fte3600_linux_runtime_config *c,
   (void) cancel;
   g_assert_cmpstr (c->spidev_path, ==, "/dev/spidev2.0");
   ++opened;
+  if (outcome == CALIBRATION_TRACE)
+    {
+      d->modern_startup_ran = 1;
+      d->modern_startup.image.trace_count = 1;
+      d->modern_startup.image.trace[0] = (struct fte3600_ft93xx_image_trace_entry) {
+        .search = 1, .step = 2, .dac = 124, .median_bin = 812,
+        .mode_reply = 0x58, .readiness_reply = 0x0020,
+      };
+      d->device_error = FTE3600_DEVICE_CALIBRATION_ERROR;
+      return d->code = FTE3600_RUNTIME_SESSION;
+    }
   if (outcome == FIRMWARE || outcome == UNCONFIRMED)
     {
       d->has_session_status = 1;
@@ -73,7 +84,8 @@ run_probe (void)
   int result = probe_main (2, args);
   g_assert_cmpint (result, ==, outcome == READY ? 0 : 1);
   g_assert_cmpuint (opened, ==, 1);
-  g_assert_cmpuint (closed, ==, outcome == FIRMWARE || outcome == UNCONFIRMED ? 0 : 1);
+  g_assert_cmpuint (closed, ==, outcome == FIRMWARE || outcome == UNCONFIRMED ||
+                    outcome == CALIBRATION_TRACE ? 0 : 1);
 }
 
 static void
@@ -82,6 +94,8 @@ reporting (gconstpointer data)
   outcome = GPOINTER_TO_UINT (data);
   if (g_test_subprocess ())
     {
+      if (outcome == CALIBRATION_TRACE)
+        g_setenv ("FTE3600_CALIBRATION_TRACE", "1", TRUE);
       run_probe ();
       return;
     }
@@ -90,7 +104,8 @@ reporting (gconstpointer data)
     "*Startup: FAILED*Driver profile: FT9361*Firmware file: ft9361.bin*",
     "*Startup: FAILED*Identity unconfirmed*",
     "*Startup: OK*Cleanup: FAILED*",
-    "*Running driver startup*"
+    "*Running driver startup*",
+    "*Startup: FAILED*search,step,dac,median_bin,mode_reply,readiness_reply*1,2,124,812,0x58,0x0020*"
   };
   g_test_trap_subprocess (NULL, 0, 0);
   g_test_trap_assert_passed ();
@@ -119,6 +134,7 @@ main (int argc, char **argv)
   g_test_add_data_func ("/probe/unconfirmed", GUINT_TO_POINTER (UNCONFIRMED), reporting);
   g_test_add_data_func ("/probe/close-error", GUINT_TO_POINTER (CLOSE_ERROR), reporting);
   g_test_add_data_func ("/probe/status-error", GUINT_TO_POINTER (STATUS_ERROR), reporting);
+  g_test_add_data_func ("/probe/calibration-trace", GUINT_TO_POINTER (CALIBRATION_TRACE), reporting);
   g_test_add_func ("/probe/arguments", arguments);
   return g_test_run ();
 }

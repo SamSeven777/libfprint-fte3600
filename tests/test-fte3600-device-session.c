@@ -240,6 +240,16 @@ static void scenario(const struct fixture *f)
     CHECK(r.model==f->model && r.chip_id==f->chip && r.raw_id==f->raw);
     CHECK(r.width==f->width && r.height==f->height && r.extra_rows==f->extra);
     CHECK(r.startup_complete && r.calibration_complete && !r.image_available);
+    if (raw_array(f)) {
+        const struct fte3600_ft93xx_image_diagnostics *image = &r.modern_startup.image;
+        CHECK(r.modern_startup_ran && image->trace_count >= 2);
+        const struct fte3600_ft93xx_image_trace_entry *previous = &image->trace[image->trace_count - 2];
+        const struct fte3600_ft93xx_image_trace_entry *last = previous + 1;
+        CHECK(last->search == previous->search && last->step == previous->step + 1);
+        CHECK(abs((int) last->dac - (int) previous->dac) == 1);
+        CHECK((last->median_bin > 868) != (previous->median_bin > 868));
+        CHECK(last->mode_reply == 0x58 && (last->readiness_reply & 0x20));
+    }
     if(is_legacy(f))CHECK(b->version_reads>=2);
     if(f->model==6)CHECK(r.baseline_crc==3634 && r.calibrated_image_dac==55);
     unsigned measurements=b->measurements;

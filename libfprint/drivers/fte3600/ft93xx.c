@@ -1162,6 +1162,11 @@ navigation_capture (const struct navigation_operation *op)
       ++op->diagnostics->readiness_timeouts;
       op->diagnostics->transport.ready_unacknowledged = 1;
     }
+  if (op->diagnostics != NULL)
+    {
+      op->diagnostics->last_mode_reply = byte;
+      op->diagnostics->last_readiness_reply = word;
+    }
   if (!ft93xx_read_fifo (&op->wire, (uint8_t *) op->pixels, 2 * op->samples))
     return 0;
   decode_samples ((uint8_t *) op->pixels, op->samples, op->raw);
@@ -1256,6 +1261,16 @@ navigation_search (const struct navigation_operation *op)
       if (!navigation_capture (op))
         return -1;
       unsigned int median = navigation_statistic (op, 1), current = op->state->dac;
+      struct fte3600_ft93xx_image_diagnostics *d = op->diagnostics;
+      if (d != NULL && d->trace_count < FTE3600_FT93XX_IMAGE_TRACE_CAPACITY)
+        d->trace[d->trace_count++] = (struct fte3600_ft93xx_image_trace_entry) {
+          .median_bin = (uint16_t) median,
+          .readiness_reply = d->last_readiness_reply,
+          .search = (uint8_t) d->search_attempts,
+          .step = (uint8_t) (iteration + 1),
+          .dac = (uint8_t) current,
+          .mode_reply = d->last_mode_reply,
+        };
       if (median <= 868 && previous_statistic > 868 && current + 1 == previous_dac)
         {
           op->state->dac = (uint8_t) previous_dac;

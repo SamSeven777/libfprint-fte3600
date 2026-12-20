@@ -176,6 +176,15 @@ struct fte3600_ft93xx_image_result
   uint16_t statistic, left, right;
 };
 
+/* Five baseline searches with up to 50 steps each. No image data is stored. */
+#define FTE3600_FT93XX_IMAGE_TRACE_CAPACITY 250
+
+struct fte3600_ft93xx_image_trace_entry
+{
+  uint16_t median_bin, readiness_reply;
+  uint8_t search, step, dac, mode_reply;
+};
+
 struct fte3600_ft93xx_image_diagnostics
 {
   struct fte3600_ft93xx_diagnostics transport;
@@ -183,6 +192,10 @@ struct fte3600_ft93xx_image_diagnostics
   uint32_t                          search_attempts, search_failures, refinement_captures;
   uint16_t                          first_readiness_timeout_reply;
   uint8_t                           first_mode_timeout_reply;
+  uint16_t                          last_readiness_reply;
+  uint8_t                           last_mode_reply;
+  uint16_t                          trace_count;
+  struct fte3600_ft93xx_image_trace_entry trace[FTE3600_FT93XX_IMAGE_TRACE_CAPACITY];
 };
 
 /* Largest reviewed full profile, in uint16_t samples. Identity is discovered
