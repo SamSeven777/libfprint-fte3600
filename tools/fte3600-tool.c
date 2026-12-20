@@ -175,13 +175,19 @@ diagnostic (const struct fte3600_linux_runtime_diagnostic *d)
       const struct fte3600_ft93xx_diagnostics *t = &s->transport;
       printf ("Calibration: status=%u complete=%u\n"
               "Finger detection: baseline-valid=%u search-failures=%u readiness-timeouts=%u\n"
-              "Image calibration: search-failures=%u mode-timeouts=%u readiness-timeouts=%u\n"
+              "Image calibration: captures=%u search-failures=%u mode-timeouts=%u readiness-timeouts=%u\n"
               "Calibration transport: exhausted=%u unacknowledged idle=%u mode=%u ready=%u voltage=%u spi-mode=%u\n",
               d->modern_startup_status, s->completed,
               s->fdt.baseline_valid, s->fdt.search_failures, s->fdt.readiness_timeouts,
-              s->image.search_failures, s->image.mode_timeouts, s->image.readiness_timeouts,
+              s->image.captures, s->image.search_failures, s->image.mode_timeouts, s->image.readiness_timeouts,
               t->exhausted_transactions, t->idle_unacknowledged, t->mode_unacknowledged,
               t->ready_unacknowledged, t->voltage_unacknowledged, t->spi_mode_unacknowledged);
+      if (s->image.mode_timeouts)
+        printf ("First image-mode timeout: last reply=0x%02x expected=0x58\n",
+                (unsigned) s->image.first_mode_timeout_reply);
+      if (s->image.readiness_timeouts)
+        printf ("First image-readiness timeout: last reply=0x%04x expected bit=0x0020\n",
+                (unsigned) s->image.first_readiness_timeout_reply);
     }
   if (d->firmware_file[0])
     printf ("Firmware file: %s\n", d->firmware_file);

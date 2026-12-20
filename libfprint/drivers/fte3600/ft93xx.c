@@ -1136,6 +1136,8 @@ navigation_capture (const struct navigation_operation *op)
     }
   if (byte != 0x58 && op->diagnostics != NULL)
     {
+      if (op->diagnostics->mode_timeouts == 0)
+        op->diagnostics->first_mode_timeout_reply = byte;
       ++op->diagnostics->mode_timeouts;
       op->diagnostics->transport.mode_unacknowledged = 1;
     }
@@ -1155,6 +1157,8 @@ navigation_capture (const struct navigation_operation *op)
     }
   if (!(word & 0x20) && op->diagnostics != NULL)
     {
+      if (op->diagnostics->readiness_timeouts == 0)
+        op->diagnostics->first_readiness_timeout_reply = word;
       ++op->diagnostics->readiness_timeouts;
       op->diagnostics->transport.ready_unacknowledged = 1;
     }

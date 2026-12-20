@@ -181,6 +181,8 @@ struct fte3600_ft93xx_image_diagnostics
   struct fte3600_ft93xx_diagnostics transport;
   uint32_t                          captures, mode_timeouts, readiness_timeouts;
   uint32_t                          search_attempts, search_failures, refinement_captures;
+  uint16_t                          first_readiness_timeout_reply;
+  uint8_t                           first_mode_timeout_reply;
 };
 
 /* Largest reviewed full profile, in uint16_t samples. Identity is discovered
