@@ -17,6 +17,8 @@ FT93XX_INTERNAL int ft93xx_configure_image (const struct ft93xx_operation *op,
                                             const struct ft93xx_profile   *profile,
                                             struct fte3600_ft93xx_state   *state,
                                             uint8_t                        mode);
+FT93XX_INTERNAL int ft93xx_configure_fte6600_image (const struct ft93xx_operation *op,
+                                                    struct fte3600_ft93xx_state *state);
 FT93XX_INTERNAL int ft93xx_configure_fdt (const struct ft93xx_operation   *operation,
                                           uint16_t                         chip_id,
                                           uint8_t                          foundry,

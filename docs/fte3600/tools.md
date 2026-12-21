@@ -89,10 +89,14 @@ In the KUU DLL, manual FDT mode setup is at RVA `0xd0d0`, the trigger at
 register fields, manual and automatic trigger ordering, DAC target of 512,
 and per-channel baseline margin of 30. It uses a bounded Linux search in place
 of the two OEM search heuristics. It requires the FDT-ready bit before using
-any sample. The image stage still runs the existing Linux navigation
-calibration. The OEM DLL instead uses a full-frame image search at
-`0xdf44`, with a fallback at `0xe504`. These image routines are outside
-this FDT trial.
+any sample. This FDT-only switch keeps the existing Linux C8 image stage.
+
+To test startup with the FTE6600 OEM full-frame image mode as well, use
+`FTE6600_OEM_IMAGE=1` in place of `FTE6600_OEM_FDT=1` and leave
+`FTE3600_LEBOOK_LOW10` unset. The new switch includes the FDT trial. It
+requires image mode 0 from the OEM OTP check and uses 40×200 transfers,
+a 38×194 interior histogram, and a DAC target of 512. The C8 trace
+table applies only to the C8 stage. See [Windows profile comparisons](windows-profiles.md).
 
 ## FTE6600 full-image trial
 

@@ -345,7 +345,8 @@ fte3600_linux_runtime_open (
   if(out)
     *out = NULL;
   if(!out || !c || c->fast_open > 1 || c->probe_ft9769_low10 > 1 ||
-     c->fte6600_image_low12 > 1 || c->fte6600_oem_fdt > 1)
+     c->fte6600_image_low12 > 1 || c->fte6600_oem_fdt > 1 || c->fte6600_oem_image > 1 ||
+     (c->fte6600_oem_image && (!c->fte6600_oem_fdt || c->probe_ft9769_low10)))
     return result (d, FTE3600_RUNTIME_INVALID_ARGUMENT, EINVAL, FTE3600_DEVICE_OK);
   if(cancel && g_cancellable_is_cancelled (cancel))
     return result (d, FTE3600_RUNTIME_CANCELLED, ECANCELED, FTE3600_DEVICE_CANCELLED);
@@ -393,6 +394,7 @@ fte3600_linux_runtime_open (
   r->device.fte6600_image_low12 = pair.board.fte6600 && c->fte6600_image_low12;
   r->device.startup.probe_ft9769_low10 = c->probe_ft9769_low10;
   r->device.startup.fte6600_oem_fdt = c->fte6600_oem_fdt;
+  r->device.startup.fte6600_oem_image = c->fte6600_oem_image;
   r->device.prefer_running_application = c->fast_open;
   if(c->fast_open && previous.valid == 1 && previous.cs_high <= 1 &&
      previous.generation == pair.board.generation && previous.acpi_mode == pair.board.acpi_mode &&

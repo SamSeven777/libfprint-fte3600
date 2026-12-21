@@ -60,7 +60,7 @@ struct fte3600_linux_runtime_config
   unsigned fast_open;
   struct fte3600_linux_runtime_hint *fw9369_hint;
   unsigned probe_ft9769_low10;
-  unsigned fte6600_image_low12, fte6600_oem_fdt;
+  unsigned fte6600_image_low12, fte6600_oem_fdt, fte6600_oem_image;
 };
 struct fte3600_linux_runtime_frame
 {

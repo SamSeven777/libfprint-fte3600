@@ -107,7 +107,8 @@ fte3600_legacy_config (enum fte3600_sensor sensor, const struct fte3600_recovery
       if (write_byte (io, registers[i], values[i]))
         return FTE3600_LEGACY_IO_ERROR;
       io->wait_ms (io->context, delay);
-      if (i == 2 && read_byte (io, 0x30, &readback))
+      if (i == 2 && (read_byte (io, 0x30, &readback) ||
+                     (extended && readback != values[i])))
         return FTE3600_LEGACY_IO_ERROR;
     }
   return FTE3600_LEGACY_OK;

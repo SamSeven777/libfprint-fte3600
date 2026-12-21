@@ -159,6 +159,9 @@ identity (enum fte3600_factory_model model, unsigned raw, unsigned chip)
 static void
 print_readiness_retries (const struct fte3600_ft93xx_startup_diagnostics *startup)
 {
+  if (startup->oem_image_profile)
+    printf ("FTE6600 OEM image mode: %u, calibrated median: %u\n",
+            (unsigned) startup->oem_image_profile - 1, (unsigned) startup->image.oem_median);
   if (startup->fdt.extra_readiness_polls || startup->image.capture_retries)
     printf ("Extra readiness work: finger-detection-polls=%u image-retries=%u\n",
             startup->fdt.extra_readiness_polls, startup->image.capture_retries);
@@ -197,8 +200,8 @@ diagnostic (const struct fte3600_linux_runtime_diagnostic *d)
                 (unsigned) s->fdt.timeout_threshold_mode, (unsigned) s->fdt.timeout_status,
                 (unsigned) s->fdt.timeout_status_or);
       if (s->image.mode_timeouts)
-        printf ("First image-mode timeout: last reply=0x%02x expected=0x58\n",
-                (unsigned) s->image.first_mode_timeout_reply);
+        printf ("First image-mode timeout: last reply=0x%02x expected=0x%02x\n",
+                (unsigned) s->image.first_mode_timeout_reply, s->oem_image_profile ? 0x54u : 0x58u);
       if (s->image.readiness_timeouts)
         printf ("First image-readiness timeout: last reply=0x%04x expected bit=0x0020\n",
                 (unsigned) s->image.first_readiness_timeout_reply);
@@ -260,7 +263,8 @@ probe_main (int argc, char **argv)
     }
   config.spidev_path = argv[1];
   config.firmware_dir = argc == 3 ? argv[2] : NULL;
-  config.fte6600_oem_fdt = g_strcmp0 (g_getenv ("FTE6600_OEM_FDT"), "1") == 0;
+  config.fte6600_oem_image = g_strcmp0 (g_getenv ("FTE6600_OEM_IMAGE"), "1") == 0;
+  config.fte6600_oem_fdt = config.fte6600_oem_image || g_strcmp0 (g_getenv ("FTE6600_OEM_FDT"), "1") == 0;
   config.probe_ft9769_low10 = g_strcmp0 (g_getenv ("FTE3600_LEBOOK_LOW10"), "1") == 0;
   gboolean trace = g_strcmp0 (g_getenv ("FTE3600_CALIBRATION_TRACE"), "1") == 0;
   printf ("SPI device: %s\nFirmware directory: %s\n",
@@ -268,6 +272,8 @@ probe_main (int argc, char **argv)
   puts ("Running driver startup; keep the sensor untouched.");
   if (config.fte6600_oem_fdt)
     puts ("Experimental FTE6600 calibration: OEM-derived finger detection for chip 0x9391.");
+  if (config.fte6600_oem_image)
+    puts ("Experimental FTE6600 calibration: OEM-derived full-frame image search for OTP image mode 0.");
   if (config.probe_ft9769_low10)
     puts ("Experimental LeBook II calibration: decode right-aligned 10-bit FT9769 samples.");
   fflush (stdout);

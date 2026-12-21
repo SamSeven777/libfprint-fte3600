@@ -211,7 +211,7 @@ capture_image (
   const struct fte3600_ft93xx_geometry *geometry,
   struct fte3600_ft93xx_state *state, uint8_t count,
   uint8_t *payload, size_t capacity, const struct fte3600_ft93xx_io *io,
-  struct fte3600_ft93xx_diagnostics *diagnostics, uint16_t mask)
+  struct fte3600_ft93xx_diagnostics *diagnostics, uint16_t mask, unsigned oem_setup)
 {
   const struct ft93xx_profile *p = ft93xx_lookup_profile (chip_id);
   enum fte3600_ft93xx_status error = FTE3600_FT93XX_TRANSPORT_ERROR;
@@ -222,12 +222,21 @@ capture_image (
 
   if (p == NULL || !valid_retained_state (state) ||
       !valid_output (geometry, count, payload, capacity, io, &length) ||
+      (oem_setup && (chip_id != 0x9391 || raw_id != 0x9391 ||
+                                   fte3600_ft93xx_frame_count (count) != 1)) ||
       geometry->width != p->width || geometry->height != p->height ||
       ((chip_id == 0x9391 || chip_id == 0x9392) && geometry->extra_rows != 4))
     return FTE3600_FT93XX_INVALID_ARGUMENT;
   if (diagnostics != NULL)
     memset (diagnostics, 0, sizeof (*diagnostics));
-  if (!ft93xx_configure_image (&op, p, state, 0xa3) || !ft93xx_command (&op, 0xc4))
+  if (oem_setup)
+    {
+      if (!ft93xx_configure_fte6600_image (&op, state) || !ft93xx_write_word (&op, 0x1a84, 0x20))
+        return error;
+    }
+  else if (!ft93xx_configure_image (&op, p, state, 0xa3))
+    return error;
+  if (!ft93xx_command (&op, 0xc4))
     return error;
   ft93xx_wait_ms (&op, 1);
   for (unsigned int i = 0; i < 10; ++i)
@@ -238,7 +247,12 @@ capture_image (
         break;
     }
   if (diagnostics != NULL)
-    diagnostics->mode_unacknowledged = byte != 0x54;
+    {
+      diagnostics->mode_unacknowledged = byte != 0x54;
+      diagnostics->image_mode_reply = byte;
+    }
+  if (oem_setup && byte != 0x54)
+    return error;
   if (!ft93xx_write_word (&op, 0x1800, (uint16_t) (p->window | 1)))
     return error;
   for (unsigned int i = 0; i < 5; ++i)
@@ -247,14 +261,19 @@ capture_image (
         return error;
       if ((word & 0x20) != 0)
         {
-          if (!ft93xx_write_word (&op, 0x1a84, word))
+          if (!oem_setup && !ft93xx_write_word (&op, 0x1a84, word))
             return error;
           break;
         }
       ft93xx_wait_ms (&op, 1);
     }
   if (diagnostics != NULL)
-    diagnostics->ready_unacknowledged = (word & 0x20) == 0;
+    {
+      diagnostics->ready_unacknowledged = (word & 0x20) == 0;
+      diagnostics->image_ready_reply = word;
+    }
+  if (oem_setup && !(word & 0x20))
+    return error;
   if (!ft93xx_read_fifo (&op, payload, length) || !ft93xx_write_word (&op, 0x1a84, 0x20))
     return error;
   samples = (size_t) geometry->width * geometry->height;
@@ -270,7 +289,7 @@ fte3600_ft93xx_capture_retained (
   uint8_t *payload, size_t capacity, const struct fte3600_ft93xx_io *io,
   struct fte3600_ft93xx_diagnostics *diagnostics)
 {
-  return capture_image (chip_id, raw_id, geometry, state, count, payload, capacity, io, diagnostics, 0x0ffc);
+  return capture_image (chip_id, raw_id, geometry, state, count, payload, capacity, io, diagnostics, 0x0ffc, 0);
 }
 
 enum fte3600_ft93xx_status
@@ -280,7 +299,7 @@ fte3600_ft93xx_capture_fte6600 (
   struct fte3600_ft93xx_diagnostics *diagnostics)
 {
   /* The FTE6600 OEM 0x9391 full-image path retains bits 0–11 before scaling. */
-  return capture_image (0x9391, 0x9391, geometry, state, 1, payload, capacity, io, diagnostics, 0x0fff);
+  return capture_image (0x9391, 0x9391, geometry, state, 1, payload, capacity, io, diagnostics, 0x0fff, state != NULL && state->fte6600_oem_image);
 }
 
 static int
@@ -547,6 +566,16 @@ prepare_startup (
   if (!ft93xx_spi_mode (&op) || !select_foundry (&op, chip, raw, &output->foundry) ||
       !efuse_byte (&op, chip, output->foundry, 0x13, &version_byte))
     return error;
+  if (device != NULL && device->fte6600_oem_image)
+    {
+      /* The OEM selects its alternate image setup only for OTP 0x13[7:4] == 1. */
+      output->oem_image_profile = (version_byte >> 4) == 1 ? 2 : 1;
+      if (output->oem_image_profile == 2)
+        return FTE3600_FT93XX_UNSUPPORTED_DEVICE;
+      output->state.fte6600_oem_image = 1;
+    }
+  else
+    output->state.fte6600_oem_image = 0;
   apply_area (chip, raw, version_byte, &output->geometry, &output->version);
   output->features = fte3600_ft93xx_features (chip, raw, output->version, output->foundry);
   if ((output->features & 1) != 0)
@@ -1599,6 +1628,97 @@ navigation_search (const struct navigation_operation *op)
   return 0;
 }
 
+static void
+accumulate_transport (struct fte3600_ft93xx_diagnostics *,
+                      const struct fte3600_ft93xx_diagnostics *);
+
+/* The OEM uses the inner 38x194 pixels of its 40x196 visible frame. */
+static uint16_t
+fte6600_image_median (const uint16_t *pixels)
+{
+  uint16_t histogram[1024] = {0};
+  for (size_t row = 1; row < 195; ++row)
+    for (size_t column = 1; column < 39; ++column)
+      ++histogram[pixels[row * 40 + column] >> 2];
+
+  unsigned int cumulative = 0;
+  for (uint16_t bin = 0; bin < 1024; ++bin)
+    {
+      cumulative += histogram[bin];
+      if (cumulative > 3686)
+        return bin;
+    }
+  return 1023;
+}
+
+/* Reproduce the image mode, sample scaling, and target of the OEM type-0
+ * path with an independent bounded search. Keep the C8 and fixed +5 DAC
+ * behavior of the FTE3600 reference in its existing path. */
+static enum fte3600_ft93xx_status
+fte6600_image_baseline (struct fte3600_ft93xx_state *state,
+                        struct fte3600_ft93xx_image_controller *controller,
+                        uint16_t *pixels, size_t capacity,
+                        const struct fte3600_ft93xx_io *io,
+                        struct fte3600_ft93xx_image_diagnostics *diagnostics)
+{
+  const struct fte3600_ft93xx_geometry geometry = {40, 196, 4};
+  const size_t frame_bytes = 40 * 200 * sizeof (*pixels);
+  if (capacity < frame_bytes / sizeof (*pixels))
+    return FTE3600_FT93XX_INVALID_ARGUMENT;
+
+  unsigned int lower = 1, upper = 254, dac = 92, selected = 0, selected_median = 0;
+  int at_or_below_target = 0;
+  if (diagnostics != NULL)
+    ++diagnostics->search_attempts;
+  while (lower <= upper)
+    {
+      struct fte3600_ft93xx_diagnostics capture = {0};
+      state->dac = (uint8_t) dac;
+      enum fte3600_ft93xx_status status =
+        fte3600_ft93xx_capture_fte6600 (&geometry, state, (uint8_t *) pixels, frame_bytes, io, &capture);
+      if (diagnostics != NULL)
+        {
+          ++diagnostics->captures;
+          diagnostics->last_mode_reply = capture.image_mode_reply;
+          diagnostics->last_readiness_reply = capture.image_ready_reply;
+          if (capture.mode_unacknowledged && !diagnostics->mode_timeouts)
+            diagnostics->first_mode_timeout_reply = capture.image_mode_reply;
+          if (capture.ready_unacknowledged && !diagnostics->readiness_timeouts)
+            diagnostics->first_readiness_timeout_reply = capture.image_ready_reply;
+          diagnostics->mode_timeouts += capture.mode_unacknowledged;
+          diagnostics->readiness_timeouts += capture.ready_unacknowledged;
+          diagnostics->transport.raw_bytes_completed = capture.raw_bytes_completed;
+          accumulate_transport (&diagnostics->transport, &capture);
+        }
+      if (status != FTE3600_FT93XX_OK)
+        return status;
+      unsigned int median = fte6600_image_median (pixels);
+      if (median <= 512)
+        {
+          lower = dac + 1;
+          at_or_below_target = 1;
+        }
+      else
+        {
+          upper = dac - 1;
+          selected = dac;
+          selected_median = median;
+        }
+      dac = lower + (upper >= lower ? (upper - lower) / 2 : 0);
+    }
+  if (!at_or_below_target || !selected || selected_median >= 1000)
+    {
+      if (diagnostics != NULL)
+        ++diagnostics->search_failures;
+      return FTE3600_FT93XX_IMAGE_SEARCH_FAILED;
+    }
+  state->dac = (uint8_t) selected;
+  controller->statistic = (uint16_t) selected_median;
+  if (diagnostics != NULL)
+    diagnostics->oem_median = (uint16_t) selected_median;
+  return FTE3600_FT93XX_OK;
+}
+
 enum fte3600_ft93xx_status
 fte3600_ft93xx_image_cal_run (
   uint16_t chip_id, uint16_t raw_id,
@@ -1629,6 +1749,12 @@ fte3600_ft93xx_image_cal_run (
     return FTE3600_FT93XX_INVALID_ARGUMENT;
   if (diagnostics != NULL)
     memset (diagnostics, 0, sizeof (*diagnostics));
+  if (state->fte6600_oem_image)
+    {
+      if (chip_id != 0x9391 || raw_id != 0x9391 || action != FTE3600_FT93XX_IMAGE_BASELINE)
+        return FTE3600_FT93XX_INVALID_ARGUMENT;
+      return fte6600_image_baseline (state, controller, pixels, capacity, io, diagnostics);
+    }
   enum fte3600_ft93xx_status error = FTE3600_FT93XX_TRANSPORT_ERROR;
   struct navigation_operation op = {{io, diagnostics == NULL ? NULL : &diagnostics->transport, &error},
                                     p, raw_id, rows, samples, state, controller, pixels, diagnostics};
@@ -1716,7 +1842,9 @@ fte3600_ft93xx_full_startup (
   if (device == NULL || pixels == NULL || capacity < FTE3600_FT93XX_STARTUP_SAMPLES ||
       !valid_io (io) || device->preparation.state.check_registers > 2 ||
       device->fdt.analog.threshold_mode > 1 || device->fdt.dac_calibrated > 1 ||
-      device->fdt.damaged > 1 || device->image.initialized > 1 || device->fte6600_oem_fdt > 1)
+      device->fdt.damaged > 1 || device->image.initialized > 1 ||
+      device->fte6600_oem_fdt > 1 || device->fte6600_oem_image > 1 ||
+      (device->fte6600_oem_image && (!device->fte6600_oem_fdt || device->image.probe_ft9769_low10)))
     return FTE3600_FT93XX_INVALID_ARGUMENT;
   struct fte3600_ft93xx_startup_diagnostics local = {0};
   struct fte3600_ft93xx_startup_diagnostics *d = diagnostics == NULL ? &local : diagnostics;
@@ -1726,6 +1854,7 @@ fte3600_ft93xx_full_startup (
   memset (p, 0, sizeof (*p));
   p->state = retained;
   enum fte3600_ft93xx_status status = prepare_startup (p, io, &d->preparation, device);
+  d->oem_image_profile = p->oem_image_profile;
   accumulate_transport (&d->transport, &d->preparation);
   if (status != FTE3600_FT93XX_OK)
     return status;

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: LGPL-2.1-or-later */
 #include "fte3600_device_session.h"
+#include "fte3600_legacy.h"
 #include "fte3600_fw9369_grayscale.h"
 #include <assert.h>
 #include <stdio.h>
@@ -376,6 +377,7 @@ struct lebook_search_bus {
     unsigned fdt_commands, fdt_timeouts, fdt_reads, fdt_polls, fdt_ready_after;
     uint8_t mode_reply;
     int oem_fdt;
+    size_t image_word, image_words_read;
     uint16_t dac_word, threshold_word, subtraction_word, window_word;
 };
 static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
@@ -383,6 +385,11 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
     struct lebook_search_bus *bus = context;
     if (length == 3 && (buffer[0] == 0x5a || buffer[0] == 0xc0))
         bus->mode_reply = 0x50;
+    if (length == 3 && buffer[0] == 0xc4) {
+        bus->captures++;
+        bus->image_word = 0;
+        bus->mode_reply = 0x54;
+    }
     if (length == 3 && buffer[0] == 0xc8) {
         bus->captures++;
         bus->mode_reply = bus->captures > bus->initial_timeouts ? 0x58 : 0;
@@ -405,7 +412,8 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
     if (length >= 10 && buffer[0] == 4 && buffer[1] == 0xfb) {
         int readiness = buffer[2] == 0x9a && buffer[3] == 0x82;
         memset(buffer + 6, 0, length - 6);
-        if (readiness && bus->mode_reply == 0x58)
+        if (readiness && (bus->mode_reply == 0x58 ||
+                          (bus->mode_reply == 0x54 && bus->captures > bus->initial_timeouts)))
             buffer[7] = 0x20;
         if (readiness && bus->mode_reply != 0x58 && bus->fdt_commands) {
             bus->fdt_polls++;
@@ -428,7 +436,19 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
             }
         }
     }
-    if (length >= 8 && buffer[0] == 6 && buffer[1] == 0xf9) {
+    if (length >= 8 && buffer[0] == 6 && buffer[1] == 0xf9 && bus->mode_reply == 0x54) {
+        for (size_t i = 6; i + 1 < length - 2; i += 2) {
+            size_t row = bus->image_word / 40, column = bus->image_word % 40;
+            unsigned value = (row == 0 || row >= 195 || column == 0 || column == 39) ?
+                             0xfff : 4 * (200 + 3 * bus->dac) + 3;
+            if (value > 0xfff)
+                value = 0xfff;
+            buffer[i] = (uint8_t) (value >> 8);
+            buffer[i + 1] = (uint8_t) value;
+            ++bus->image_word;
+            ++bus->image_words_read;
+        }
+    } else if (length >= 8 && buffer[0] == 6 && buffer[1] == 0xf9) {
         /* Approximate the two sides of the measured LeBook crossing.
          * An unacknowledged frame deliberately yields a misleading median. */
         int value = bus->mode_reply == 0x58 ? 844 + 45 * ((int) bus->dac - 189) : 1023;
@@ -445,6 +465,30 @@ static void lebook_wait_ms(void *context, uint32_t milliseconds)
     (void) context;
     (void) milliseconds;
 }
+static void fte6600_oem_image_calibration(void)
+{
+    test_name = "FTE6600 full-frame search and readiness gate";
+    struct lebook_search_bus bus = {0};
+    const struct fte3600_ft93xx_io io = {&bus, lebook_search_spi, lebook_wait_ms};
+    struct fte3600_ft93xx_state state = {0};
+    struct fte3600_ft93xx_image_controller control;
+    struct fte3600_ft93xx_image_result result;
+    struct fte3600_ft93xx_image_diagnostics d;
+    uint16_t pixels[FTE3600_FT93XX_STARTUP_SAMPLES];
+    CHECK(fte3600_ft93xx_configuration(0x9391, 0, &state) == FTE3600_FT93XX_OK);
+    CHECK(fte3600_ft93xx_image_controller_defaults(0x9391, 0, &control) == FTE3600_FT93XX_OK);
+    state.fte6600_oem_image = 1;
+    CHECK(fte3600_ft93xx_image_cal_run(0x9391, 0x9391, &state, &control, FTE3600_FT93XX_IMAGE_BASELINE,
+                                      1, pixels, FTE3600_FT93XX_STARTUP_SAMPLES, &result, &io, &d) == FTE3600_FT93XX_OK);
+    CHECK(state.dac == 105 && control.statistic == 515);
+    CHECK(bus.image_words_read == 8000 * d.captures && d.captures > 1);
+
+    bus = (struct lebook_search_bus) {.initial_timeouts = 1};
+    CHECK(fte3600_ft93xx_image_cal_run(0x9391, 0x9391, &state, &control, FTE3600_FT93XX_IMAGE_BASELINE,
+                                      1, pixels, FTE3600_FT93XX_STARTUP_SAMPLES, &result, &io, &d) == FTE3600_FT93XX_TRANSPORT_ERROR);
+    CHECK(d.readiness_timeouts == 1 && bus.image_words_read == 0);
+}
+
 static void fte6600_oem_fdt_calibration(void)
 {
     test_name = "OEM FTE6600 FDT baseline and no-ready failure";
@@ -749,6 +793,36 @@ static void running_application_open(void)
     }
     puts("PASS four legacy fast-open profiles, capture, identity/version fallback, firmware binding and I/O recovery");
 }
+struct legacy_marker_bus {
+    uint8_t marker, readback;
+    unsigned settings_writes;
+};
+
+static int legacy_marker_spi(void *context, const uint8_t *tx, uint8_t *rx, size_t length)
+{
+    struct legacy_marker_bus *bus = context;
+    CHECK(length == 5);
+    if (tx[0] == 0x10 && tx[2] == 0x30)
+        rx[4] = bus->marker;
+    if (tx[0] == 0x11 && tx[2] == 0x30)
+        bus->marker = bus->readback;
+    if (tx[0] == 0x11 && (tx[2] == 0x22 || tx[2] == 0x23))
+        ++bus->settings_writes;
+    return 0;
+}
+
+static void legacy_marker_readback(void)
+{
+    test_name = "FT9361 must accept the configuration marker";
+    struct legacy_marker_bus bus = {0};
+    const struct fte3600_recovery_io io = {.context = &bus, .spi = legacy_marker_spi, .wait_ms = lebook_wait_ms};
+    CHECK(fte3600_legacy_config(FTE3600_FT9361, &io) == FTE3600_LEGACY_IO_ERROR);
+    CHECK(bus.settings_writes == 0);
+    bus.readback = 0xbb;
+    CHECK(fte3600_legacy_config(FTE3600_FT9361, &io) == FTE3600_LEGACY_OK);
+    CHECK(bus.settings_writes == 2);
+}
+
 int main(void)
 {
     /* FW9369 now requires physical contact/release event scripts. Its full
@@ -757,7 +831,9 @@ int main(void)
     for(size_t i=0;i<sizeof(fixtures)/sizeof(fixtures[0]);++i) {
         if(!fixtures[i].unconfirmed_stop && fixtures[i].model!=FTE3600_MODEL_FW9369)scenario(&fixtures[i]);
     }
+    legacy_marker_readback();
     fte6600_image_layout();
+    fte6600_oem_image_calibration();
     fte6600_oem_fdt_calibration();
     lebook_low10_calibration();
     lebook_search_crossing();

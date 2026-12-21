@@ -192,6 +192,49 @@ analog_channels (const struct ft93xx_operation *op, uint16_t chip,
   return 1;
 }
 
+/* FTE6600 OEM image mode 0 (2.0.4.72 RVAs 0x10ad0 and 0xeee0).
+ * The OTP-mode-1 setup is different and is outside this trial. */
+int
+ft93xx_configure_fte6600_image (const struct ft93xx_operation *op,
+                               struct fte3600_ft93xx_state *state)
+{
+  if (!ft93xx_idle (op, 1) ||
+      !masked_write (op, state, 0x1801, 0x3000, state->dac) ||
+      !masked_write (op, state, 0x1810, 0xfc7f, 0x0180) ||
+      !masked_write (op, state, 0x1812, 0xbfff, 0) ||
+      !checked_write (op, state, 0x1815, 1) ||
+      !checked_write (op, state, 0x1800, 0xc7fe) ||
+      !checked_write (op, state, 0x1816, 0x7fff) ||
+      !masked_write (op, state, 0x1806, 0xc07f, 0x0200) ||
+      !masked_write (op, state, 0x180a, 0xc000, 0x0001) ||
+      !masked_write (op, state, 0x180b, 0xc000, 0x0104))
+    return 0;
+  if (state->mode != 0xa3 &&
+      (!checked_write (op, state, 0x1804, 0x27ca) ||
+       !checked_write (op, state, 0x1807, 0x1de1) ||
+       !masked_write (op, state, 0x1887, 0xfff8, 2)))
+    return 0;
+  if (!state->configured &&
+      (!checked_write (op, state, 0x1805, 0) ||
+       !masked_write (op, state, 0x1811, 0xfc00, 0x01fe) ||
+       !masked_write (op, state, 0x1a83, 0xffff, 0x0060) ||
+       !ft93xx_write_byte (op, 0x8e, 0xf4) ||
+       !ft93xx_write_byte (op, 0x90, 0) ||
+       !ft93xx_write_byte (op, 0x91, 7) ||
+       !ft93xx_write_byte (op, 0x92, 0xd0) ||
+       !ft93xx_write_byte (op, 0x90, 1)))
+    return 0;
+  state->gain = 0;
+  state->dac_polarity = 0;
+  state->integration = 240;
+  state->sample_time = 1;
+  state->sample_mode = 2;
+  state->subtract_baseline = 0;
+  state->mode = 0xa3;
+  state->configured = 1;
+  return 1;
+}
+
 /* FTE6600 OEM manual FDT setup (KUU 2.0.4.72 RVA 0xd0d0).
  * Shared framing, checked writes and idle handling remain in FT93xx. */
 static int

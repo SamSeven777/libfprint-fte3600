@@ -39,7 +39,7 @@ struct fte3600_ft93xx_state
   uint16_t integration;
   uint8_t  sample_time, sample_mode, subtract_baseline;
   uint8_t  mode, configured, check_registers;
-  uint8_t  probe_wait_ready, fte6600_oem_fdt;
+  uint8_t  probe_wait_ready, fte6600_oem_fdt, fte6600_oem_image;
 };
 
 struct fte3600_ft93xx_io
@@ -62,6 +62,8 @@ struct fte3600_ft93xx_diagnostics
   uint32_t failed_attempts, exhausted_transactions, last_failure;
   uint8_t  idle_unacknowledged, mode_unacknowledged, ready_unacknowledged;
   uint8_t  voltage_unacknowledged, spi_mode_unacknowledged;
+  uint8_t  image_mode_reply;
+  uint16_t image_ready_reply;
 };
 
 struct fte3600_ft93xx_identity
@@ -79,6 +81,7 @@ struct fte3600_ft93xx_preparation
   uint8_t                        serial[17];
   struct fte3600_ft93xx_state    state;
   uint8_t                        calibration_pending;
+  uint8_t                        oem_image_profile;
 };
 
 struct fte3600_ft93xx_fdt_state
@@ -208,6 +211,7 @@ struct fte3600_ft93xx_image_diagnostics
   uint8_t                           low10_format_mismatch;
   uint16_t                          trace_count;
   uint32_t                          capture_retries;
+  uint16_t                          oem_median;
   struct fte3600_ft93xx_image_trace_entry trace[FTE3600_FT93XX_IMAGE_TRACE_CAPACITY];
 };
 
@@ -227,7 +231,7 @@ struct fte3600_ft93xx_device
   struct fte3600_ft93xx_fdt_controller   fdt;
   struct fte3600_ft93xx_image_controller image;
   struct fte3600_ft93xx_final_state final;
-  unsigned fte6600_oem_fdt;
+  unsigned fte6600_oem_fdt, fte6600_oem_image;
 };
 
 enum fte3600_ft93xx_startup_phase {
@@ -254,6 +258,7 @@ struct fte3600_ft93xx_startup_diagnostics
   struct fte3600_ft93xx_fdt_diagnostics   fdt, arm;
   struct fte3600_ft93xx_image_diagnostics image;
   uint8_t                                 completed;
+  uint8_t                                 oem_image_profile; /* 0: unused, 1: mode 0, 2: mode 1 */
 };
 
 /* Cold initialization, without hardware or allocation. Retained invocations
