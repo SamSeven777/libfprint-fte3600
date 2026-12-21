@@ -1249,7 +1249,9 @@ fte3600_device_pending (struct fte3600_device_session *s, int *pending)
       return FTE3600_DEVICE_OK;
     }
   begin (s);
-  s->status.component_error = fte3600_ft93xx_fdt_pending (&s->modern_io, pending);
+  s->status.component_error = fte3600_ft93xx_fdt_pending (&s->modern_io,
+                                                        s->factory.word.modern.preparation.state.fte6600_oem_fdt,
+                                                        pending);
   return finish (s, s->status.component_error ? FTE3600_DEVICE_ACQUISITION_ERROR : FTE3600_DEVICE_OK,
                  s->status.component_error != 0);
 }

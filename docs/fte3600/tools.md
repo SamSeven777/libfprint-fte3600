@@ -120,8 +120,14 @@ fprintd-verify -f right-index-finger
 ```
 
 To end the trial without rebooting, remove that drop-in, reload systemd, and
-restart fprintd. A failed enrollment or verification can be reported with
-the text error and the corresponding fprintd journal lines.
+restart fprintd. If enrollment times out after the finger prompt, add
+`Environment=FTE3600_DEBUG=1` and `Environment=G_MESSAGES_DEBUG=all` to
+the same drop-in. Reload systemd, restart fprintd, and try enrollment once.
+Report the command output and the text journal from that attempt
+(`sudo journalctl -u fprintd.service -b --since '5 min ago' --no-pager`).
+The driver trace records whether capture armed, observed a touch without
+a UIO notification, or timed out. Fingerprint images and templates are
+unnecessary for this report.
 
 ## FTE6600 full-image trial
 

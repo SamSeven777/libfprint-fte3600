@@ -1103,9 +1103,14 @@ fdt_arm (const struct fdt_operation *op, uint32_t features, unsigned int directi
     return 0;
   if (op->state->fte6600_oem_fdt)
     {
+      /* KUU 2.0.4.72 dispatches automatic Down/Up on status bits 1/2.
+       * The shared FDT setup only enables bit 3 for manual scan completion. */
+      const uint16_t contact_event = direction ? 0x0002 : 0x0004;
       if (!fdt_write_base (op, direction ? op->control->base_down : op->control->base_up) ||
           !ft93xx_read_word (&op->wire, 0x1881, &word) ||
           !ft93xx_write_word (&op->wire, 0x1881, (uint16_t) ((word & 0xff7c) | (direction ? 0x81 : 0))) ||
+          !ft93xx_read_word (&op->wire, 0x1a83, &word) ||
+          (!(word & contact_event) && !ft93xx_write_word (&op->wire, 0x1a83, (uint16_t) (word | contact_event))) ||
           !ft93xx_write_word (&op->wire, 0x1a84, 0x002f) ||
           !ft93xx_command (&op->wire, 0xc2))
         return 0;
@@ -1946,19 +1951,18 @@ fte3600_ft93xx_io_from_recovery (
 }
 
 enum fte3600_ft93xx_status
-fte3600_ft93xx_fdt_pending (const struct fte3600_ft93xx_io *io, int *pending)
+fte3600_ft93xx_fdt_pending (const struct fte3600_ft93xx_io *io, unsigned fte6600_oem, int *pending)
 {
-  enum fte3600_ft93xx_status error = FTE3600_FT93XX_TRANSPORT_ERROR;
-  struct ft93xx_operation op = {io, NULL, &error};
   uint16_t word;
 
-  if (pending == NULL || !valid_io (io))
+  if (pending == NULL)
     return FTE3600_FT93XX_INVALID_ARGUMENT;
-  /* Status bit 3 is the latched finger-detect event; fdt_measure clears it
-   * with the same bit in 0x1a84. It stays set until the next arm. */
-  if (!ft93xx_read_word (&op, 0x1a82, &word))
-    return error;
-  *pending = (word & 8) != 0;
+  const enum fte3600_ft93xx_status status = fte3600_ft93xx_event_status (io, &word);
+  if (status != FTE3600_FT93XX_OK)
+    return status;
+  /* The OEM arm waits for automatic Down. Preserve the legacy FT9769
+   * pending check, which treats bit 3 as a hint for raw-array capture. */
+  *pending = (word & (fte6600_oem ? 0x0002 : 0x0008)) != 0;
   return FTE3600_FT93XX_OK;
 }
 

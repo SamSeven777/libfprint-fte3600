@@ -379,6 +379,7 @@ struct lebook_search_bus {
     int oem_fdt;
     size_t image_word, image_words_read;
     uint16_t dac_word, threshold_word, subtraction_word, window_word;
+    uint16_t event_mask, latched_events;
 };
 static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
 {
@@ -409,6 +410,8 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
         case 0x12: bus->subtraction_word = word; break;
         }
     }
+    if (length >= 8 && buffer[0] == 5 && buffer[2] == 0x9a && buffer[3] == 0x83)
+        bus->event_mask = (uint16_t) ((uint16_t) buffer[6] << 8 | buffer[7]);
     if (length >= 10 && buffer[0] == 4 && buffer[1] == 0xfb) {
         int readiness = buffer[2] == 0x9a && buffer[3] == 0x82;
         memset(buffer + 6, 0, length - 6);
@@ -419,6 +422,14 @@ static uint32_t lebook_search_spi(void *context, uint8_t *buffer, size_t length)
             bus->fdt_polls++;
             if (bus->fdt_commands > bus->fdt_timeouts && bus->fdt_polls > bus->fdt_ready_after)
                 buffer[7] |= 8;
+        }
+        if (readiness) {
+            buffer[6] |= (uint8_t) (bus->latched_events >> 8);
+            buffer[7] |= (uint8_t) bus->latched_events;
+        }
+        if (buffer[2] == 0x9a && buffer[3] == 0x83) {
+            buffer[6] = (uint8_t) (bus->event_mask >> 8);
+            buffer[7] = (uint8_t) bus->event_mask;
         }
         if (bus->oem_fdt && buffer[2] == 0x98 && buffer[3] == 0x12) {
             buffer[6] = (uint8_t) (bus->subtraction_word >> 8);
@@ -507,6 +518,18 @@ static void fte6600_oem_fdt_calibration(void)
     CHECK(bus.window_word == 2 && bus.fdt_reads == bus.fdt_commands && bus.fdt_reads > 3);
     for (unsigned channel = 0; channel < 4; ++channel)
         CHECK(control.base_down[channel] == 500 + channel && control.base_up[channel] == control.base_down[channel]);
+
+    const unsigned commands = bus.fdt_commands;
+    CHECK(fte3600_ft93xx_fdt_run(0x9391, 0, 0, &state, &control, FTE3600_FT93XX_FDT_ARM,
+                                1, NULL, 0, &io, &d) == FTE3600_FT93XX_OK);
+    CHECK(bus.fdt_commands == commands + 1 && (bus.event_mask & 0x000a) == 0x000a);
+    int pending = 0;
+    /* The fixture asserts manual-ready for C2. That bit alone must not
+     * appear as automatic Down in the OEM arm. */
+    CHECK(fte3600_ft93xx_fdt_pending(&io, 1, &pending) == FTE3600_FT93XX_OK && !pending);
+    CHECK(fte3600_ft93xx_fdt_pending(&io, 0, &pending) == FTE3600_FT93XX_OK && pending);
+    bus.latched_events = 0x0002;
+    CHECK(fte3600_ft93xx_fdt_pending(&io, 1, &pending) == FTE3600_FT93XX_OK && pending);
 
     bus = (struct lebook_search_bus) {.oem_fdt = 1, .fdt_timeouts = 1};
     CHECK(fte3600_ft93xx_fdt_run(0x9391, 0, 0, &state, &control, FTE3600_FT93XX_FDT_BASELINE,

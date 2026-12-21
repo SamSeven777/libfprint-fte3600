@@ -636,6 +636,7 @@ capture (struct fte3600_linux_runtime *r,
       goto done;
     }
   int pending = 0;
+  const int poll_oem_contact = next.status.model == FTE3600_MODEL_FT9769 && r->device.startup.fte6600_oem_image;
   if(next.status.model == FTE3600_MODEL_FT9769 && (rc = settle_ft9769 (r, &pending, d)) != FTE3600_RUNTIME_OK)
     goto done;
   for(;;)
@@ -644,6 +645,7 @@ capture (struct fte3600_linux_runtime *r,
       int n;
       if(!ms)
         {
+          trace (r, "capture wait timed out", 0);
           rc = wait_error (r, ETIMEDOUT, d);
           goto done;
         }
@@ -683,9 +685,26 @@ capture (struct fte3600_linux_runtime *r,
         }
       if(!pending)
         {
-          n = fte3600_linux_board_wait_irq (r->board, ms, &counter);
-          if(n <= 0)
+          /* Down stays latched until acknowledgement or rearm. A short
+           * wait also lets the trial capture it if UIO misses the edge. */
+          const uint32_t wait_ms = poll_oem_contact && ms > 20 ? 20 : ms;
+          n = fte3600_linux_board_wait_irq (r->board, wait_ms, &counter);
+          if(n == 0 && poll_oem_contact)
             {
+              e = fte3600_device_pending (r->session, &pending);
+              if(e)
+                {
+                  rc = session_error (r, e, d);
+                  goto done;
+                }
+              if(!pending)
+                continue;
+              trace (r, "touch without UIO wake", e);
+            }
+          else if(n <= 0)
+            {
+              if(n == 0)
+                trace (r, "capture wait timed out", 0);
               rc = wait_error (r, n < 0 ? errno : ETIMEDOUT, d);
               goto done;
             }
