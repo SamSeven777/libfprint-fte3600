@@ -107,6 +107,11 @@ opt-in applies to the verified FTE6600 binding and uses the calibrated C4
 setup to capture the reference and touched frames. The standard FTE3600
 startup still applies on a FTE3600 binding.
 
+On the KUU LeBook II, the trial completed enrollment and verification.
+In repeated tests, the right index matched consistently. The left index
+still produced intermittent no-match results on fully covered captures.
+See the [LeBook II hardware report](https://github.com/SamSeven777/libfprint-fte3600/issues/18#issuecomment-7927644358).
+
 For a temporary systemd drop-in that disappears at reboot:
 
 ```sh
@@ -118,6 +123,10 @@ sudo systemctl restart fprintd.service
 fprintd-enroll -f right-index-finger
 fprintd-verify -f right-index-finger
 ```
+
+During enrollment, use a few nearby positions along the strip. Hold each
+touch flat for about half a second. If verification reports that the touch
+did not overlap the enrolled area, move slightly along the strip and retry.
 
 To end the trial without rebooting, remove that drop-in, reload systemd, and
 restart fprintd. If enrollment times out after the finger prompt, add
@@ -131,8 +140,10 @@ unnecessary for this report.
 
 The opt-in `FTE6600_SETTLE_TOUCH=1` adds a 150 ms delay between
 contact notification and image acquisition on the FTE6600 OEM trial.
-For a timing comparison, test the same placement with and without the
-setting and keep the other service flags the same.
+Leave it unset for the standard trial. In the
+[same-build comparison](https://github.com/SamSeven777/libfprint-fte3600/issues/18#issuecomment-7927336297),
+both settings produced two matches with the same enrollment and a flat
+half-second hold.
 
 ## FTE6600 full-image trial
 
