@@ -98,6 +98,31 @@ requires image mode 0 from the OEM OTP check and uses 40×200 transfers,
 a 38×194 interior histogram, and a DAC target of 512. The C8 trace
 table applies only to the C8 stage. See [Windows profile comparisons](windows-profiles.md).
 
+### Enrollment and verification on the FTE6600 trial
+
+After a successful probe, install the same trial build using the
+[library and service instructions](install.md#library-and-service). Set
+`FTE6600_OEM_IMAGE=1` in the running `fprintd` service environment. The
+opt-in applies to the verified FTE6600 binding and uses the calibrated C4
+setup to capture the reference and touched frames. The standard FTE3600
+startup still applies on a FTE3600 binding.
+
+For a temporary systemd drop-in that disappears at reboot:
+
+```sh
+sudo install -d /run/systemd/system/fprintd.service.d
+printf '[Service]\nEnvironment=FTE6600_OEM_IMAGE=1\n' |
+  sudo tee /run/systemd/system/fprintd.service.d/90-fte6600-trial.conf >/dev/null
+sudo systemctl daemon-reload
+sudo systemctl restart fprintd.service
+fprintd-enroll -f right-index-finger
+fprintd-verify -f right-index-finger
+```
+
+To end the trial without rebooting, remove that drop-in, reload systemd, and
+restart fprintd. A failed enrollment or verification can be reported with
+the text error and the corresponding fprintd journal lines.
+
 ## FTE6600 full-image trial
 
 For a OneMix 4 comparison, set `FTE6600_IMAGE_LOW12=1` in the environment

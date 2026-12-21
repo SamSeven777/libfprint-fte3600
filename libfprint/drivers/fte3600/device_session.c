@@ -264,7 +264,10 @@ allocate_buffers (struct fte3600_device_session *s)
         return FTE3600_DEVICE_NO_MEMORY;
       if (s->status.model == FTE3600_MODEL_FT9769)
         {
-          if (fte3600_ft93xx_raw_image_state (s->status.raw_id, &s->raw_state) != FTE3600_FT93XX_OK)
+          const struct fte3600_ft93xx_state *calibrated = &s->factory.word.modern.preparation.state;
+          if (calibrated->fte6600_oem_image)
+            s->raw_state = *calibrated;
+          else if (fte3600_ft93xx_raw_image_state (s->status.raw_id, &s->raw_state) != FTE3600_FT93XX_OK)
             return FTE3600_DEVICE_UNSUPPORTED;
           s->reference = calloc (n, sizeof (uint16_t));
           if (!s->reference)
@@ -692,7 +695,8 @@ modern_restart (struct fte3600_device_session *s)
   wait_ms (s, 5);
   s->status.component_error = fte3600_ft93xx_startup (&p, &s->modern_io, &d);
   if (s->status.component_error || d.exhausted_transactions ||
-      p.identity.chip_id != m->preparation.identity.chip_id)
+      p.identity.chip_id != m->preparation.identity.chip_id ||
+      (s->raw_state.fte6600_oem_image && p.identity.raw_id != m->preparation.identity.raw_id))
     return FTE3600_DEVICE_ACQUISITION_ERROR;
   m->preparation.state.mode = 0xa0;
   m->preparation.state.configured = 0;
@@ -709,7 +713,8 @@ raw_capture (struct fte3600_device_session *s, uint16_t *out)
   struct fte3600_ft93xx_preparation *p = &s->factory.word.modern.preparation;
   struct fte3600_ft93xx_diagnostics d;
 
-  if (s->config.fte6600_image_low12 && p->identity.chip_id == 0x9391 && p->identity.raw_id == 0x9391)
+  if (s->raw_state.fte6600_oem_image ||
+      (s->config.fte6600_image_low12 && p->identity.chip_id == 0x9391 && p->identity.raw_id == 0x9391))
     s->status.component_error = fte3600_ft93xx_capture_fte6600 (&p->geometry, &s->raw_state,
                                                                s->raw, s->raw_bytes, &s->modern_io, &d);
   else

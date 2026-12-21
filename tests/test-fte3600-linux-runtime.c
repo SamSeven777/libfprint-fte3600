@@ -578,6 +578,7 @@ static void fast_open_firmware_gate(void)
         test_name="runtime fast open keeps verified firmware gate";
         unsigned before=fd_count();setup_bus(f);runtime_bus->application_probe=1;
         struct fte3600_linux_runtime_config c=runtime_config();c.fast_open=1;
+        c.prefer_fte6600_oem_image = 1; /* Service-wide opt-in must preserve FTE3600 fast-open. */
         struct fte3600_linux_runtime *r=NULL;struct fte3600_linux_runtime_diagnostic d;
         CHECK(fte3600_linux_runtime_open(&c,NULL,&r,&d)==FTE3600_RUNTIME_FIRMWARE);
         CHECK(!r&&d.system_error==ENOENT);
