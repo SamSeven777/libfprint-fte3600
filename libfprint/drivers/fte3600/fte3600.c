@@ -285,6 +285,7 @@ worker (GTask *task, gpointer source, gpointer task_data, GCancellable *cancel)
                                                     .fast_open = work->action == FPI_DEVICE_ACTION_OPEN,
                                                     .fw9369_hint = &self->fw9369_hint,
                                                     .prefer_fte6600_oem_image = g_strcmp0 (g_getenv ("FTE6600_OEM_IMAGE"), "1") == 0,
+                                                    .fte6600_settle_touch = g_strcmp0 (g_getenv ("FTE6600_SETTLE_TOUCH"), "1") == 0,
                                                     .fte6600_image_low12 = g_strcmp0 (g_getenv ("FTE6600_IMAGE_LOW12"), "1") == 0 };
       struct fte3600_device_status status;
       Fte3600AuthIdentity opened_identity;

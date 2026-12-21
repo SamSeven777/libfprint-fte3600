@@ -129,6 +129,11 @@ The driver trace records whether capture armed, observed a touch without
 a UIO notification, or timed out. Fingerprint images and templates are
 unnecessary for this report.
 
+The opt-in `FTE6600_SETTLE_TOUCH=1` adds a 150 ms delay between
+contact notification and image acquisition on the FTE6600 OEM trial.
+For a timing comparison, test the same placement with and without the
+setting and keep the other service flags the same.
+
 ## FTE6600 full-image trial
 
 For a OneMix 4 comparison, set `FTE6600_IMAGE_LOW12=1` in the environment

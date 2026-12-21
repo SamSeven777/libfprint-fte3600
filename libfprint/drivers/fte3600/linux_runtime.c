@@ -27,6 +27,7 @@ struct fte3600_linux_runtime
   int                            needs_reopen;
   int                            ft9365_release_pending;
   int                            cs_retried;
+  int                            fte6600_settle_touch;
   unsigned                       recoveries;
 };
 static enum fte3600_linux_runtime_error
@@ -346,7 +347,7 @@ fte3600_linux_runtime_open (
     *out = NULL;
   if(!out || !c || c->fast_open > 1 || c->probe_ft9769_low10 > 1 ||
      c->fte6600_image_low12 > 1 || c->fte6600_oem_fdt > 1 || c->fte6600_oem_image > 1 ||
-     c->prefer_fte6600_oem_image > 1 ||
+     c->prefer_fte6600_oem_image > 1 || c->fte6600_settle_touch > 1 ||
      (c->fte6600_oem_image && (!c->fte6600_oem_fdt || c->probe_ft9769_low10)))
     return result (d, FTE3600_RUNTIME_INVALID_ARGUMENT, EINVAL, FTE3600_DEVICE_OK);
   if(cancel && g_cancellable_is_cancelled (cancel))
@@ -397,6 +398,7 @@ fte3600_linux_runtime_open (
   unsigned fte6600_service_trial = c->prefer_fte6600_oem_image && pair.board.fte6600;
   r->device.startup.fte6600_oem_fdt = c->fte6600_oem_fdt || fte6600_service_trial;
   r->device.startup.fte6600_oem_image = c->fte6600_oem_image || fte6600_service_trial;
+  r->fte6600_settle_touch = r->device.startup.fte6600_oem_image && c->fte6600_settle_touch;
   r->device.prefer_running_application = c->fast_open && !r->device.startup.fte6600_oem_fdt;
   if(r->device.prefer_running_application && previous.valid == 1 && previous.cs_high <= 1 &&
      previous.generation == pair.board.generation && previous.acpi_mode == pair.board.acpi_mode &&
@@ -721,6 +723,19 @@ capture (struct fte3600_linux_runtime *r,
             }
           if(!n)
             continue;
+        }
+      if(poll_oem_contact && r->fte6600_settle_touch)
+        {
+          /* Trial of a fixed contact-settling window before C4 capture.
+           * Apply the same delay to either source of the Down notification. */
+          trace (r, "touch settle 150 ms", 0);
+          r->device.io.wait_ms (r->device.io.context, 150);
+          int error = r->device.io.error (r->device.io.context);
+          if(error)
+            {
+              rc = wait_error (r, error, d);
+              goto done;
+            }
         }
       e = fte3600_device_irq (r->session);
       trace (r, "irq", e);

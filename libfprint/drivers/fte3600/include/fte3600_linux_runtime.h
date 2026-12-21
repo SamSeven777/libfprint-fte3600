@@ -63,6 +63,7 @@ struct fte3600_linux_runtime_config
   unsigned fte6600_image_low12, fte6600_oem_fdt, fte6600_oem_image;
   /* Service opt-in applies only to a verified FTE6600 board. */
   unsigned prefer_fte6600_oem_image;
+  unsigned fte6600_settle_touch;
 };
 struct fte3600_linux_runtime_frame
 {
