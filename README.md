@@ -37,13 +37,9 @@ coverage and await fast-open hardware timing. See [fast-open validation](docs/ft
 | ASUS Vivobook X1605ZA (X1605ZAC) | FW9369, raw ID `0x9362` | Enrollment, verification, lock-screen unlock, and post-suspend verification passed on Arch Linux with `73ff9cd` ([#19](https://github.com/SamSeven777/libfprint-fte3600/issues/19)). |
 | Medion Akoya E3224 | FW9369, raw ID `0x9362` | Startup, enrollment and verification passed on Fedora 44 with `73ff9cd` ([retest](https://github.com/SamSeven777/libfprint-fte3600/issues/1#issuecomment-7805251637)). |
 | Sixunited DNTU | FW9369, raw ID `0x9362` | Startup, enrollment and verification passed on NixOS 26.05 with `58c49a6`. PAM and lock-screen authentication were not tested. ([#14 report](https://github.com/SamSeven777/libfprint-fte3600/issues/14#issuecomment-7136986817)) |
-| OneMix 4 | FT9769-class, chip `0x9391`, ACPI `FTE6600` | Re-enrollment and verification confirmed by the contributor in merged [#11](https://github.com/SamSeven777/libfprint-fte3600/pull/11). |
+| OneMix 4 | FT9769-class, chip `0x9391`, ACPI `FTE6600` | Re-enrollment and verification passed on the driver path merged in [#11](https://github.com/SamSeven777/libfprint-fte3600/pull/11). |
+| KUU LeBook II | FT9769-class, chip `0x9391`, ACPI `FTE6600` | Startup, enrollment and verification passed on the [opt-in development build](docs/fte3600/tools.md#kuu-lebook-ii-development-trial). Occasional verification misses are still reported in [#18](https://github.com/SamSeven777/libfprint-fte3600/issues/18). |
 | ONEXPLAYER X2 Mini | FT9365, chip `0x9365` | Enrollment and unlock reported working with the contributor's downstream finger-lift fix. [#15](https://github.com/SamSeven777/libfprint-fte3600/pull/15) ports the fix to this driver; its follow-up release-timeout changes still need hardware validation. |
-
-KUU LeBook II identifies as FT9769 (chip `0x9391`, ACPI `FTE6600`).
-Startup still fails during finger-detection calibration. The next trial will
-follow the OEM FTE6600 initialization and calibration sequence for `0x9391`.
-The OneMix 4 is the regression device for this FTE6600 path ([#18](https://github.com/SamSeven777/libfprint-fte3600/issues/18)).
 
 Use the [hardware tool](docs/fte3600/tools.md) to identify a sensor and collect
 a report. This driver supports SPI sensors.

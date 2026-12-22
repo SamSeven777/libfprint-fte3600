@@ -19,6 +19,10 @@ For binary packages and the Arch and NixOS recipes, see
 [distribution packages](../../packaging/README.md). The instructions below
 build and install directly from a source checkout.
 
+KUU LeBook II enrollment and verification were tested on an
+[opt-in development build](tools.md#kuu-lebook-ii-development-trial).
+Use that guide for the trial version and service settings.
+
 ## Build
 
 ```sh

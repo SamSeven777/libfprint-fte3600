@@ -63,6 +63,33 @@ Exit codes: `0` for success, `1` for runtime/status/cleanup failure, and `2` for
 invalid arguments or a missing executable. `bench` also accepts
 `--cancel-open-ms=1..1000` for cancellation testing.
 
+## KUU LeBook II development trial
+
+The LeBook II in #18 completed startup calibration, enrollment and
+verification on development commit
+[`132ac95`](https://github.com/SamSeven777/libfprint-fte3600/commit/132ac95823916d1a785b3d38edea20075074fac7),
+with `FTE6600_OEM_IMAGE=1` enabled in fprintd. The trial targets the
+`ACPI\FTE6600` binding with raw and effective chip ID `0x9391`.
+It uses OEM-derived calibration and C4 capture. The host still extracts
+and matches BRISK features. See the
+[tester's report](https://github.com/SamSeven777/libfprint-fte3600/issues/18#issuecomment-7927800170).
+
+Build from the pinned development commit and follow the
+[trial setup and rollback instructions](https://github.com/SamSeven777/libfprint-fte3600/blob/bfddc2e/docs/fte3600/tools.md#enrollment-and-verification-on-the-fte6600-trial).
+The switch requires the development build. Leave the optional 150 ms delay
+unset. The [same-build comparison](https://github.com/SamSeven777/libfprint-fte3600/issues/18#issuecomment-7927336297)
+recorded two matches with either setting. Keep each touch flat for about
+half a second. On an overlap retry, try a nearby position along the strip.
+
+If reporting a failure in [#18](https://github.com/SamSeven777/libfprint-fte3600/issues/18),
+include the commit, service settings and text fprintd journal. The tester
+recorded occasional no-matches after successful capture, which is distinct
+from a capture timeout. Share text only and omit fingerprint images and
+templates.
+
+The OneMix 4 has its own [validated path in main](https://github.com/SamSeven777/libfprint-fte3600/pull/11#issuecomment-6865907481).
+Hardware validation of the newer FTE6600 path on OneMix 4 is pending.
+
 ## Development
 
 `tools/fte3600-tool.c` implements both compiled commands in
